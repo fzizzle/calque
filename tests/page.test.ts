@@ -197,15 +197,16 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await open("tee");
     const at = await onFront(0.5, 0.5);
     await page.mouse.move(at.x, at.y);
-    expect(await page.locator("#zoomFit").textContent()).toBe("Fit");
+    const zoomShown = () => page.locator("#zoomFit .zoom-pct").textContent();
+    expect(await zoomShown()).toBe(""); // at fit: the fit icon, no number
     await page.mouse.wheel(0, -300);
-    await expect.poll(() => page.locator("#zoomFit").textContent()).not.toBe("Fit");
+    await expect.poll(zoomShown).toMatch(/^\d+%$/);
     // The spot under the cursor stays put.
     const after = await onFront(0.5, 0.5);
     expect(Math.abs(after.x - at.x)).toBeLessThan(3);
     expect(Math.abs(after.y - at.y)).toBeLessThan(3);
     await page.mouse.wheel(0, 2000);
-    await expect.poll(() => page.locator("#zoomFit").textContent()).toBe("Fit");
+    await expect.poll(zoomShown).toBe("");
   }, 30000);
 
   it("Ctrl+Z takes back the last pin or delete", async () => {
@@ -252,10 +253,42 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await page.locator("#undo").isDisabled()).toBe(false);
   }, 30000);
 
+  it("settings open from the name, keep their keys to themselves, last a reload and carry to the report", async () => {
+    await open("tee");
+    const root = page.locator("html");
+    await page.click("#settingsOpen");
+    await expect.poll(() => page.locator("#settings").isVisible()).toBe(true);
+    await page.click('#settings [data-setting="tint"] [data-value="green"]');
+    await page.click('#settings [data-setting="theme"] [data-value="dark"]');
+    expect(await root.getAttribute("data-tint")).toBe("green");
+    expect(await root.getAttribute("data-theme")).toBe("dark");
+    expect(await page.locator('[data-value="green"]').getAttribute("aria-checked")).toBe("true");
+    // "A" in settings doesn't hide the annotations; Space presses the focused option; Escape closes.
+    await page.focus('#settings [data-setting="size"] [data-value="large"]');
+    await page.keyboard.press("a");
+    expect(await page.locator("#toolMarks").getAttribute("aria-pressed")).toBe("false");
+    await page.keyboard.press(" ");
+    expect(await root.getAttribute("data-size")).toBe("large");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("#settings").isVisible()).toBe(false);
+
+    await page.reload();
+    await page.waitForSelector("#sheet svg");
+    expect(await root.getAttribute("data-tint")).toBe("green");
+    expect(await root.getAttribute("data-theme")).toBe("dark");
+
+    const [report] = await Promise.all([page.waitForEvent("popup"), page.click("#report")]);
+    await report.waitForLoadState();
+    expect(new URL(report.url()).searchParams.get("colour")).toBe("green");
+    expect(await report.locator("html").getAttribute("data-tint")).toBe("green");
+    expect(await report.locator("html").getAttribute("data-theme")).toBe("dark");
+    await report.close();
+  }, 30000);
+
   it("the report leads back to the design it came from", async () => {
     // "tee" is not the first design, so landing on it shows the link carried its name.
     await page.goto(`${base}/api/styles/tee/report`);
-    await page.click("text=Back to the drawing");
+    await page.getByRole("link", { name: "Back to the drawing" }).click();
     await page.waitForSelector("#sheet svg");
     await expect.poll(() => page.locator("#styleName").textContent()).toBe("tee");
     expect(new URL(page.url()).search).toBe("");

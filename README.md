@@ -33,7 +33,8 @@ This opens the review page at http://localhost:4800 (`--port` or `PORT` changes 
 - Click a note's bubble and press Delete to remove it. Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) cover pinning and deleting.
 - Paste or drop an image into a note to attach a reference.
 - Press **Send** to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them, with the notes that went out in that round.
-- **Open report** shows the report for what is on screen. Print it from the browser to get a PDF.
+- **Open report** shows the report for what is on screen, in the page's colours. Print it from the browser to get a PDF.
+- Click **calque** at the top left (or press Ctrl+,) for settings: light, dark or match the system, the colour, and the text size. They are kept in the browser.
 
 The page updates by itself the moment the drawing or a reply changes on disk.
 
@@ -54,6 +55,7 @@ A note records where it is in the drawing's own units. An SVG drawn by [toile](h
 | `calque review` | opens the review page |
 | `calque report` | writes a report per design to `out/calque/` |
 | `calque report <design> --round 2 --out file.html` | one design, one round, as it was sent |
+| `calque report --colour green` | the colour: `lilac-green` (default), `lilac`, `green` or `none` |
 | `calque feedback` | lists the notes waiting for a reply |
 | `calque feedback wait` | waits until notes are sent, then lists them |
 | `calque feedback reply <design> <id> "<text>" --commit <sha>` | answers a note |
@@ -71,7 +73,7 @@ An agent that runs `calque feedback wait` in the background is woken when you pr
 | `src/drawing.ts` | finding a design's drawing and turning it into one SVG sheet |
 | `src/store.ts` | reading and writing `feedback.json`, snapshots, images |
 | `src/server.ts` | the local server behind the page |
-| `src/page` | the review page (plain JS, no build step) |
+| `src/page` | the review page (plain JS, no build step); `theme.css` holds the look the report shares, `fonts` the bundled Archivo (OFL) |
 | `src/report.ts` | the report |
 | `src/cli` | the commands |
 

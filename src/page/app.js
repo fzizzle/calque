@@ -16,6 +16,7 @@ import {
   noteRect,
   shotRegion,
 } from "./geometry.js";
+import { initSettings, settingsQuery } from "./settings.js";
 
 /** @typedef {import("./geometry.js").Target} Target */
 /** @typedef {{ by: "user"|"claude", at: string, text: string, commit?: string }} ThreadEntry */
@@ -24,7 +25,6 @@ import {
 /** @typedef {{ version: 2, rounds: Round[], notes: Note[] }} Feedback */
 
 const SVGNS = "http://www.w3.org/2000/svg";
-const PAD = 32;
 const ZOOM_MAX = 8;
 const DRAG_PX = 4;
 const PIN_R = 8; // px on screen
@@ -37,7 +37,6 @@ const EMPTY = "Click the drawing to pin a note. Drag to mark an area.";
 const STORE_KEY = "calque-style";
 const SHOT_PX = 12; // screenshot px per sheet mm
 const SHOT_MAX = 1200; // longest screenshot side, px
-const MARK = "#3b6ea8"; // the accent, for marks burnt into screenshots
 const DRAWING = "calque-drawing"; // the group that holds the drawing itself, apart from the marks
 const THUMB_SRC = "calque-thumb-src"; // a hidden copy of it, which the close-ups show
 
@@ -133,7 +132,7 @@ export function showStatus(msg, isError = false, action) {
   if (!action) return;
   const b = document.createElement("button");
   b.type = "button";
-  b.className = "quiet";
+  b.className = "btn";
   b.textContent = action.label;
   b.addEventListener("click", () => {
     showStatus("");
@@ -263,7 +262,8 @@ async function shotPng(target) {
     const [x1, y1, x2, y2] = noteRect(target);
     const [ax, ay] = px(x1, y1);
     const [bx, by] = px(x2, y2);
-    c.strokeStyle = MARK;
+    // The accent on paper, as the settings have it, so the screenshot matches the pin.
+    c.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent-paper").trim() || "#7559ad";
     c.lineWidth = 2;
     c.setLineDash([8, 5]);
     c.strokeRect(ax, ay, bx - ax, by - ay);
@@ -321,8 +321,10 @@ function setMatMessage(msg) {
 function fitWidth() {
   const vb = state.svg?.viewBox.baseVal;
   if (!vb || !vb.width) return 600;
-  const w = ui.scroll.clientWidth - 2 * PAD;
-  const h = ui.scroll.clientHeight - 2 * PAD;
+  // The mat runs under the toolbar and the notes panel; its padding is the part they leave clear.
+  const pad = getComputedStyle(ui.scroll);
+  const w = ui.scroll.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+  const h = ui.scroll.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
   return Math.max(240, Math.min(w, (h * vb.width) / vb.height));
 }
 
@@ -344,7 +346,10 @@ export function layout(at) {
   s.scrollTop += after.top + fy * after.height - p.y;
   ui.zoomOut.disabled = state.zoom <= 1;
   ui.zoomIn.disabled = state.zoom >= ZOOM_MAX;
-  ui.zoomFit.textContent = state.zoom <= 1 ? "Fit" : `${Math.round(state.zoom * 100)}%`;
+  // At fit the button shows the fit icon; zoomed in, how far.
+  const zoomed = state.zoom > 1;
+  ui.zoomFit.classList.toggle("is-zoomed", zoomed);
+  /** @type {HTMLElement} */ (ui.zoomFit.querySelector(".zoom-pct")).textContent = zoomed ? `${Math.round(state.zoom * 100)}%` : "";
   drawOverlay();
 }
 
@@ -626,7 +631,7 @@ function h(tag, cls, text) {
 
 /** @param {string} label @param {() => void} onClick */
 function button(label, onClick) {
-  const b = /** @type {HTMLButtonElement} */ (h("button", undefined, label));
+  const b = /** @type {HTMLButtonElement} */ (h("button", "btn", label));
   b.type = "button";
   b.addEventListener("click", onClick);
   return b;
@@ -774,11 +779,11 @@ function noteEl(n) {
   where.append(h("span", "word", WORD[n.status]));
   body.append(where, h("p", "note-loc", locationLabel(n.target)), thumbEl(n));
   if (n.status === "draft" && n.thread.length === 0) {
-    body.append(draftArea(n), h("p", "note-hint", "Enter to send · Shift+Enter for a new line"));
+    body.append(draftArea(n), h("p", "note-hint", "Enter sends it. Shift+Enter starts a new line."));
   }
   else if (n.text) body.append(h("p", "note-text", n.text));
   body.append(imagesEl(n), threadEl(n));
-  if (n.status === "draft" && n.thread.length > 0) body.append(h("p", "note-where", "Goes out with your next Send."));
+  if (n.status === "draft" && n.thread.length > 0) body.append(h("p", "note-hint", "Goes out with your next Send."));
   if (reopening.has(n.id)) body.append(reopenBox(n));
   body.append(actionsEl(n));
   el.append(pin, body);
@@ -857,9 +862,13 @@ export function renderNotes() {
       group.append(h(g.closed ? "summary" : "h2"));
       groupEls.set(g.title, group);
     }
-    const head = /** @type {Element} */ (group.firstElementChild);
+    const head = /** @type {HTMLElement} */ (group.firstElementChild);
     const title = `${g.title} (${list.length})`;
-    if (head.textContent !== title) head.textContent = title;
+    if (head.dataset.title !== title) {
+      head.dataset.title = title;
+      head.replaceChildren(g.title, h("span", "count", String(list.length)));
+      head.setAttribute("aria-label", title);
+    }
     arrange(group, head.nextElementSibling, list.map((n) => /** @type {{ el: HTMLElement }} */ (noteEls.get(n.id)).el));
     top.push(group);
   }
@@ -1056,6 +1065,7 @@ export function renderRounds() {
   ui.rounds.replaceChildren(
     ...modes.map((m) => {
       const b = button(m === "now" ? "Now" : `Round ${m}`, () => setMode(m).catch(() => {}));
+      b.className = "";
       b.setAttribute("aria-pressed", String(state.mode === m));
       return b;
     }),
@@ -1415,7 +1425,9 @@ ui.send.addEventListener("click", () => sendNotes().catch(() => {}));
 // The link is set as it is used, after pending saves, so the report never misses the last words typed.
 ui.report.addEventListener("click", (e) => {
   e.preventDefault();
-  const href = `/api/styles${stylePath()}/report${state.mode === "now" ? "" : `?round=${state.mode}`}`;
+  const q = settingsQuery();
+  if (state.mode !== "now") q.set("round", String(state.mode));
+  const href = `/api/styles${stylePath()}/report${q.size ? `?${q}` : ""}`;
   const tab = window.open("", "_blank");
   flushSaves()
     .then(() => Promise.allSettled([...inFlight]))
@@ -1501,6 +1513,7 @@ ui.stylePick.addEventListener("pointerdown", () => loadStyles().catch(() => {}))
 ui.stylePick.addEventListener("focus", () => loadStyles().catch(() => {}));
 
 async function init() {
+  initSettings();
   await loadStyles();
   if (!state.styles.length) {
     setMatMessage("No designs here yet. Add a folder with a drawing in it (SVG, PNG, JPEG, WebP or PDF).");

@@ -56,6 +56,11 @@ describe("review server", () => {
     expect(r.headers.get("content-type")).toContain("text/html");
     const js = await fetch(`${base}/page/app.js`);
     expect(js.headers.get("content-type")).toContain("javascript");
+    expect((await fetch(`${base}/page/settings.js`)).status).toBe(200);
+    expect((await fetch(`${base}/page/theme.css`)).headers.get("content-type")).toContain("text/css");
+    const font = await fetch(`${base}/page/fonts/archivo-latin.woff2`);
+    expect(font.headers.get("content-type")).toBe("font/woff2");
+    expect((await fetch(`${base}/page/fonts/other.woff2`)).status).toBe(404);
   });
 
   it("lists styles and serves the sketch", async () => {

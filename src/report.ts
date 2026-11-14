@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sheetSvg } from "./drawing";
 import { notesInRound, type FeedbackFile, type Note, type Status } from "./feedback";
 import { locationLabel, multiply, partLabel, placedRect, placeTarget } from "./page/geometry.js";
@@ -14,6 +15,22 @@ import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } fro
 type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
 type Rect = [number, number, number, number];
 type Placed = { tip?: { x: number; y: number }; rect?: Rect };
+
+/** How the report looks, from the page's settings. Anything left out is the default. */
+export type Look = { theme?: "light" | "dark"; tint?: Tint; size?: "large" };
+export const TINTS = ["lilac-green", "lilac", "green", "none"] as const;
+export type Tint = (typeof TINTS)[number];
+
+/** A Look from query parameters (`theme`, `colour`, `size`), ignoring anything it doesn't know. */
+export function readLook(q: URLSearchParams): Look {
+  const look: Look = {};
+  const theme = q.get("theme");
+  if (theme === "light" || theme === "dark") look.theme = theme;
+  const tint = q.get("colour");
+  if ((TINTS as readonly string[]).includes(tint ?? "")) look.tint = tint as Tint;
+  if (q.get("size") === "large") look.size = "large";
+  return look;
+}
 
 const IDENTITY: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
 
@@ -145,6 +162,7 @@ export type ReportInput = {
   now: string;
   /** Where the review page is, for a link back to the drawing. Left out of a report written to a file. */
   backHref?: string;
+  look?: Look;
 };
 
 export function renderReport(input: ReportInput): string {
@@ -164,23 +182,30 @@ export function renderReport(input: ReportInput): string {
   const pinR = viewBox[2] * 0.011;
   const unit = viewBox[2] / 420;
 
-  const counts = (Object.keys(STATUS_WORD) as Status[])
-    .map((s) => [s, notes.filter((n) => n.status === s).length] as const)
-    .filter(([, c]) => c > 0)
-    .map(([s, c]) => `${c} ${STATUS_WORD[s].toLowerCase()}`);
+  // The title block, like the one on a drawing: what was reported, when, and how the notes stand.
   const sentAt = round === undefined ? undefined : feedback.rounds.find((r) => r.n === round)?.sentAt;
-  const sub = [
-    round === undefined ? "Current sketch" : `Round ${round}${sentAt ? `, sent ${day(sentAt)}` : ""}`,
-    `${notes.length} ${notes.length === 1 ? "note" : "notes"}${counts.length ? ` (${counts.join(", ")})` : ""}`,
-    blank ? `${blank} blank ${blank === 1 ? "note" : "notes"} left out` : "",
-    `Made ${day(input.now)}`,
-  ].filter(Boolean);
+  const cells: [string, string][] = [
+    ["Drawing", round === undefined ? "Current sketch" : `Round ${round}${sentAt ? `, sent ${day(sentAt)}` : ""}`],
+    ["Made", day(input.now)],
+    ["Notes", String(notes.length)],
+    ...(Object.keys(STATUS_WORD) as Status[])
+      .map((st): [string, string] => [STATUS_WORD[st], String(notes.filter((n) => n.status === st).length)])
+      .filter(([, c]) => c !== "0"),
+  ];
+  if (blank) cells.push(["Left out", `${blank} blank ${blank === 1 ? "note" : "notes"}`]);
+  const spare = (3 - (cells.length % 3)) % 3; // the last cell takes up the rest of its row
+  const block = cells
+    .map(([label, value], i) => {
+      const span = i === cells.length - 1 && spare ? ` style="grid-column:span ${spare + 1}"` : "";
+      return `<div${span}><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+    })
+    .join("");
 
   const index = notes
     .map(
       (n) =>
-        `<tr><td class="rp-no"><a href="#note-${noteNo(n)}">${noteNo(n)}</a></td><td>${esc(partLabel(n.target))}</td>` +
-        `<td>${esc(firstLine(n))}</td><td class="rp-status rp-${n.status}">${STATUS_WORD[n.status]}</td></tr>`,
+        `<tr><td><a href="#note-${noteNo(n)}">${noteNo(n)}</a></td><td>${esc(partLabel(n.target))}</td>` +
+        `<td>${esc(firstLine(n))}</td><td><span class="rp-status rp-${n.status}">${STATUS_WORD[n.status]}</span></td></tr>`,
     )
     .join("");
 
@@ -191,21 +216,22 @@ export function renderReport(input: ReportInput): string {
         .filter((path) => !isAreaShot(path))
         .map((path) => {
           const src = input.image(path);
-          return src ? `<img class="rp-ref" src="${src}" alt="Reference image for note ${noteNo(n)}"/>` : `<p class="rp-soft">Missing image: ${esc(path)}</p>`;
+          return src ? `<img class="rp-ref" src="${src}" alt="Reference image for note ${noteNo(n)}"/>` : `<p class="rp-missing">Missing image: ${esc(path)}</p>`;
         })
         .join("");
       const thread = n.thread
         .map(
           (e) =>
-            `<li><span class="rp-by">${e.by === "claude" ? "Claude" : "You"}, ${day(e.at)}${e.commit ? `, commit ${esc(e.commit.slice(0, 7))}` : ""}</span>` +
-            `<p>${esc(e.text)}</p></li>`,
+            `<li class="rp-from-${e.by === "claude" ? "claude" : "you"}"><p class="rp-by"><span>${e.by === "claude" ? "Claude" : "You"}, ${day(e.at)}</span>` +
+            `${e.commit ? `<span class="rp-commit">commit ${esc(e.commit.slice(0, 7))}</span>` : ""}</p><p>${esc(e.text)}</p></li>`,
         )
         .join("");
       return (
-        `<article class="rp-note" id="note-${noteNo(n)}"><div class="rp-fig">${closeUp(n, p, unit)}</div><div class="rp-body">` +
-        `<h2><span class="rp-badge rp-${n.status}">${noteNo(n)}</span>${esc(partLabel(n.target))}</h2>` +
-        `<p class="rp-soft">${esc(locationLabel(n.target))} · <span class="rp-status rp-${n.status}">${STATUS_WORD[n.status]}</span>` +
-        `${n.rounds.length && round === undefined ? ` · ${n.rounds.length === 1 ? "round" : "rounds"} ${n.rounds.join(", ")}` : ""}</p>` +
+        `<article class="rp-note rp-${n.status}" id="note-${noteNo(n)}"><p class="rp-no" aria-hidden="true">${noteNo(n)}</p>` +
+        `<figure class="rp-fig"><div class="rp-crop">${closeUp(n, p, unit)}</div><figcaption>${esc(locationLabel(n.target))}</figcaption></figure>` +
+        `<div class="rp-body"><h2><span class="sr">Note ${noteNo(n)}: </span>${esc(partLabel(n.target))}</h2>` +
+        `<p class="rp-meta"><span class="rp-status rp-${n.status}">${STATUS_WORD[n.status]}</span>` +
+        `${n.rounds.length && round === undefined ? `<span>${n.rounds.length === 1 ? "Round" : "Rounds"} ${n.rounds.join(", ")}</span>` : ""}</p>` +
         (n.text.trim() ? `<p class="rp-text">${esc(n.text.trim())}</p>` : "") +
         (images ? `<div class="rp-refs">${images}</div>` : "") +
         (thread ? `<ol class="rp-thread">${thread}</ol>` : "") +
@@ -218,22 +244,31 @@ export function renderReport(input: ReportInput): string {
     `<svg class="rp-sheet" viewBox="${viewBox.join(" ")}" role="img" aria-label="Sketch of ${esc(style)} with numbered notes">` +
     `<g id="rp-sheet">${inner}</g>${notes.map((n) => marks(n, placed.get(n.id)!, pinR, unit)).join("")}</svg>`;
 
+  const look = input.look ?? {};
+  const attrs = [
+    look.theme ? ` data-theme="${look.theme}"` : "",
+    look.tint ? ` data-tint="${look.tint}"` : "",
+    look.size ? ` data-size="${look.size}"` : "",
+  ].join("");
+
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${attrs}>
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>${esc(style)} review report</title>
-<style>${CSS}</style>
+<style>${reportCss()}</style>
 </head>
-<body>
-<nav class="rp-bar"><span class="rp-brand">${LOGO}<span>calque</span></span>${
-    input.backHref ? `<a class="rp-button" href="${esc(input.backHref)}">Back to the drawing</a>` : ""
-  }<button class="rp-button" type="button" onclick="print()">Print or save as PDF</button></nav>
-<header class="rp-head"><h1>${esc(style)}</h1><p class="rp-kind">Review report</p><p class="rp-soft">${sub.map(esc).join(" · ")}</p></header>
+<body class="mat-surface">
+<nav class="rp-bar vellum"><span class="rp-brand">${LOGO}<span class="head-style">calque</span></span>${
+    input.backHref ? `<a class="btn btn-icon" href="${esc(input.backHref)}" title="Back to the drawing" aria-label="Back to the drawing">${ICON_BACK}</a>` : ""
+  }<button class="btn btn-icon" type="button" onclick="print()" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
+<article class="rp-page">
+<header class="rp-head"><div><h1>${esc(style)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
 <section class="rp-overview">${sheet}</section>
-${notes.length ? `<table class="rp-index"><thead><tr><th>No.</th><th>Where</th><th>Note</th><th>Status</th></tr></thead><tbody>${index}</tbody></table>` : `<p class="rp-soft">No notes to report.</p>`}
+${notes.length ? `<table class="rp-index"><thead><tr><th>No.</th><th>Where</th><th>Note</th><th>Status</th></tr></thead><tbody>${index}</tbody></table>` : `<p class="rp-empty">No notes to report.</p>`}
 <section class="rp-notes">${entries}</section>
+</article>
 </body>
 </html>
 `;
@@ -246,7 +281,7 @@ function firstLine(n: Note): string {
 }
 
 /** Build a style's report from disk. `round` reports that round on its own snapshot. */
-export function buildReport(styleDir: string, style: string, opts: { round?: number; now: string; backHref?: string }): string {
+export function buildReport(styleDir: string, style: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
   const feedback = readFeedback(styleDir);
   const drawing = opts.round === undefined ? drawingOf(styleDir) : snapshotOf(styleDir, feedback, opts.round);
   if (!drawing) throw new ReportError(`No round ${opts.round} for ${style}.`);
@@ -255,61 +290,116 @@ export function buildReport(styleDir: string, style: string, opts: { round?: num
     const type = path && MIME[extname(path).toLowerCase()];
     return path && type ? `data:${type};base64,${readFileSync(path).toString("base64")}` : null;
   };
-  return renderReport({ style, feedback, sketchSvg: sheetSvg(drawing), round: opts.round, image, now: opts.now, backHref: opts.backHref });
+  return renderReport({ style, feedback, sketchSvg: sheetSvg(drawing), round: opts.round, image, now: opts.now, backHref: opts.backHref, look: opts.look });
 }
 
-const LOGO = `<svg class="rp-mark-logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#F3EEE4"/><rect x="11" y="10" width="30" height="38" rx="2.5" fill="none" stroke="#1C1C1C" stroke-width="2.4"/><rect x="23" y="17" width="30" height="38" rx="2.5" fill="#F3EEE4" fill-opacity="0.82" stroke="#1C1C1C" stroke-width="2.4"/><circle cx="38" cy="36" r="9.5" fill="none" stroke="#2F5F9E" stroke-width="1.6" stroke-dasharray="2.5 2.2"/><circle cx="38" cy="36" r="4.2" fill="#2F5F9E"/></svg>`;
+const ICON_BACK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;
+const ICON_PRINT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>`;
+const LOGO = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#F3EEE4"/><rect x="11" y="10" width="30" height="38" rx="2.5" fill="none" stroke="#1C1C1C" stroke-width="2.4"/><rect x="23" y="17" width="30" height="38" rx="2.5" fill="#F3EEE4" fill-opacity="0.82" stroke="#1C1C1C" stroke-width="2.4"/><circle class="ring" cx="38" cy="36" r="9.5" fill="none" stroke-width="1.6" stroke-dasharray="2.5 2.2"/><circle class="dot" cx="38" cy="36" r="4.2"/></svg>`;
 
-// One face (the sketch's own), neutral greys, one muted accent. Every class is prefixed so the
-// sketch's own class names (outline, seam, body…) can't collide with the report's.
-const CSS = `
-:root{--ink:#1f1f1f;--soft:#6b6b6b;--rule:#dcdcdc;--open:#4a4a4a;--answered:#3b6ea8;--done:#8a8a8a}
+// The report shares the page's look (theme.css): the mat, a vellum bar, and the report itself as a
+// sheet of paper. The paper is always light, whatever the theme. Archivo is embedded (Latin only),
+// so the file stands alone. Every class is prefixed so the sketch's own class names can't collide.
+const PAGE_DIR = fileURLToPath(new URL("./page/", import.meta.url));
+let css: string | undefined;
+
+function reportCss(): string {
+  if (css !== undefined) return css;
+  const font = readFileSync(`${PAGE_DIR}fonts/archivo-latin.woff2`).toString("base64");
+  css =
+    `@font-face{font-family:"Archivo";font-style:normal;font-weight:400 600;font-stretch:100% 112%;src:url(data:font/woff2;base64,${font}) format("woff2")}\n` +
+    readFileSync(`${PAGE_DIR}theme.css`, "utf8") +
+    REPORT_CSS;
+  return css;
+}
+
+const REPORT_CSS = `
 *{box-sizing:border-box}
-body{margin:0 auto;padding:28px 32px 48px;max-width:1040px;background:#fff;color:var(--ink);font:13px/1.45 Helvetica,Arial,"Liberation Sans",sans-serif}
-h1{margin:0;font-size:20px;font-weight:600}
-h2{margin:0 0 2px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
-p{margin:0 0 6px}
-.rp-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 28px;padding-bottom:12px;border-bottom:1px solid var(--rule)}
-.rp-brand{display:flex;align-items:center;gap:8px;margin-right:auto;color:#2f5f9e;font-size:18px;font-weight:700;letter-spacing:-.02em;line-height:1}
-.rp-mark-logo{width:26px;height:26px;border-radius:6px;box-shadow:0 0 0 1px rgb(0 0 0/.1)}
-.rp-button{height:32px;padding:0 12px;display:inline-flex;align-items:center;border:1px solid #c9c9c9;border-radius:6px;background:#fff;color:var(--ink);font:inherit;text-decoration:none;cursor:pointer}
-.rp-button:hover{border-color:var(--soft)}
-.rp-button:focus-visible{outline:2px solid var(--answered);outline-offset:2px}
-.rp-head{padding-bottom:12px;border-bottom:1px solid var(--ink)}
-.rp-kind{margin:2px 0 4px;font-weight:600}
-.rp-soft{color:var(--soft);font-size:12px}
-.rp-overview{margin:16px 0}
-.rp-sheet{display:block;width:100%;height:auto;border:1px solid var(--rule)}
-.rp-mark{fill:none;stroke:var(--open)}
-.rp-mark.rp-answered{stroke:var(--answered)}
-.rp-mark.rp-done,.rp-mark.rp-wontfix{stroke:var(--done)}
-.rp-pin{fill:var(--open);stroke:#fff}
-.rp-pin.rp-answered{fill:var(--answered)}
-.rp-pin.rp-done,.rp-pin.rp-wontfix{fill:var(--done)}
-.rp-pin-no{fill:#fff;font-weight:600;font-family:Helvetica,Arial,"Liberation Sans",sans-serif;text-anchor:middle}
-.rp-spot{fill:none;stroke:var(--answered)}
-.rp-index{width:100%;border-collapse:collapse;margin:0 0 20px}
-.rp-index th{text-align:left;font-size:12px;font-weight:600;color:var(--soft);border-bottom:1px solid var(--ink);padding:4px 8px 4px 0}
-.rp-index td{border-bottom:1px solid var(--rule);padding:5px 8px 5px 0;vertical-align:top}
-.rp-index a{color:inherit}
-.rp-no{width:36px;font-weight:600}
-.rp-status{white-space:nowrap}
-.rp-status.rp-draft,.rp-status.rp-sent{color:var(--open)}
-.rp-status.rp-answered{color:var(--answered)}
-.rp-status.rp-done,.rp-status.rp-wontfix{color:var(--done)}
-.rp-note{display:grid;grid-template-columns:240px 1fr;gap:18px;padding:14px 0;border-top:1px solid var(--rule);break-inside:avoid}
-.rp-close{display:block;width:100%;height:auto;border:1px solid var(--rule);background:#fff}
-.rp-badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--open);color:#fff;font-size:12px}
-.rp-badge.rp-answered{background:var(--answered)}
-.rp-badge.rp-done,.rp-badge.rp-wontfix{background:var(--done)}
-.rp-text{margin-top:8px;font-size:14px;white-space:pre-wrap}
-.rp-refs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.rp-ref{max-width:260px;max-height:220px;border:1px solid var(--rule)}
-.rp-thread{list-style:none;margin:10px 0 0;padding:0 0 0 10px;border-left:2px solid var(--rule)}
-.rp-thread li{margin-bottom:6px}
-.rp-thread p{margin:0;white-space:pre-wrap}
-.rp-by{color:var(--soft);font-size:12px}
-@media (max-width:640px){body{padding:16px}.rp-note{grid-template-columns:1fr}}
+body{margin:0;min-height:100vh;padding:0 16px 72px;color:var(--ink);font:var(--t-ui)/1.45 var(--font)}
+p{margin:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.rp-bar{position:sticky;top:14px;z-index:2;display:flex;align-items:center;gap:8px;max-width:1040px;height:56px;margin:14px auto 0;padding:0 10px 0 14px}
+.rp-brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:var(--t-head)}
+.rp-brand .brand-mark{width:28px;height:28px}
+.rp-bar .btn-icon{width:36px;height:36px}
+
+.rp-page{color-scheme:light;max-width:1000px;margin:26px auto 0;padding:56px 64px 64px;background:var(--paper);color:var(--ink);box-shadow:var(--shadow-paper),0 30px 60px -30px rgb(20 26 32/.25)}
+.rp-head{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:32px;align-items:end;padding-bottom:28px;border-bottom:1.5px solid var(--ink)}
+.rp-head h1{margin:0;font-size:var(--t-title);font-weight:600;font-stretch:var(--head-width);letter-spacing:-.03em;line-height:1;overflow-wrap:anywhere}
+.rp-kind{margin-top:12px;font-size:var(--t-read);color:var(--ink-soft)}
+.rp-block{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#dfe2e4;border:1px solid var(--ink)}
+.rp-block div{padding:7px 10px 8px;background:var(--paper)}
+.rp-block span{display:block;font-size:var(--t-small);color:var(--ink-soft)}
+.rp-block b{display:block;margin-top:1px;font-size:var(--t-read);font-weight:400;font-variant-numeric:tabular-nums}
+
+.rp-overview{margin-top:32px;padding:18px;background:#f4f5f5}
+.rp-sheet{display:block;width:100%;height:auto;background:#fff;box-shadow:0 0 0 1px rgb(20 26 32/.06),0 2px 8px -2px rgb(20 26 32/.12)}
+.rp-mark{fill:none;stroke:var(--pin-open)}
+.rp-mark.rp-answered{stroke:var(--pin-answered)}
+.rp-mark.rp-done,.rp-mark.rp-wontfix{stroke:var(--pin-done)}
+.rp-pin{fill:var(--pin-open);stroke:#fff}
+.rp-pin.rp-answered{fill:var(--pin-answered)}
+.rp-pin.rp-done,.rp-pin.rp-wontfix{fill:var(--pin-done)}
+.rp-pin-no{fill:#fff;font-weight:600;font-family:var(--font);text-anchor:middle}
+.rp-spot{fill:none;stroke:var(--accent-paper)}
+
+.rp-index{width:100%;margin-top:36px;border-collapse:collapse}
+.rp-index th{padding:0 12px 8px 0;border-bottom:1.5px solid var(--ink);color:var(--ink-soft);font-size:var(--t-small);font-weight:400;text-align:left}
+.rp-index td{padding:10px 12px 10px 0;border-bottom:1px solid #dfe2e4;vertical-align:baseline}
+.rp-index td:first-child{width:48px}
+.rp-index a{color:inherit;font-weight:600;font-variant-numeric:tabular-nums;text-decoration:none}
+.rp-index a:hover{text-decoration:underline}
+.rp-status{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;color:var(--ink-soft)}
+.rp-status::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--pin-open)}
+.rp-status.rp-answered{color:var(--accent-paper)}
+.rp-status.rp-answered::before{background:var(--pin-answered)}
+.rp-status.rp-done::before,.rp-status.rp-wontfix::before{background:var(--pin-done)}
+.rp-empty{margin-top:32px;color:var(--ink-soft)}
+
+.rp-notes{margin-top:28px;border-top:1.5px solid var(--ink)}
+.rp-notes:empty{display:none}
+.rp-note{--nc:var(--pin-open);display:grid;grid-template-columns:36px 260px minmax(0,1fr);gap:0 28px;padding:36px 0;border-top:1px solid #dfe2e4;break-inside:avoid}
+.rp-note:first-child{border-top:0}
+.rp-note.rp-answered{--nc:var(--pin-answered)}
+.rp-note.rp-done,.rp-note.rp-wontfix{--nc:var(--pin-done)}
+.rp-no{color:var(--nc);font-size:var(--t-head);font-weight:600;font-stretch:var(--head-width);letter-spacing:var(--head-track);line-height:1.1;font-variant-numeric:tabular-nums}
+.rp-fig{margin:0}
+/* registration ticks at the four corners: this is a crop of the sheet */
+.rp-crop{--tick:linear-gradient(var(--ink),var(--ink));padding:7px;background:
+var(--tick) left top/9px 1px no-repeat,var(--tick) left top/1px 9px no-repeat,
+var(--tick) right top/9px 1px no-repeat,var(--tick) right top/1px 9px no-repeat,
+var(--tick) left bottom/9px 1px no-repeat,var(--tick) left bottom/1px 9px no-repeat,
+var(--tick) right bottom/9px 1px no-repeat,var(--tick) right bottom/1px 9px no-repeat}
+.rp-close{display:block;width:100%;height:auto;background:#fff;box-shadow:0 0 0 1px rgb(20 26 32/.08),0 3px 10px -4px rgb(20 26 32/.18)}
+.rp-fig figcaption{margin-top:10px;color:var(--ink-soft);font-size:var(--t-small);font-variant-numeric:tabular-nums}
+.rp-body h2{margin:0;font-size:var(--t-head);font-weight:600;font-stretch:var(--head-width);letter-spacing:var(--head-track);line-height:1.2}
+.rp-meta{display:flex;flex-wrap:wrap;gap:14px;margin-top:6px;color:var(--ink-soft);font-size:var(--t-small)}
+.rp-text{max-width:60ch;margin-top:16px;font-size:var(--t-read);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.rp-refs{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.rp-ref{display:block;max-width:260px;max-height:220px;box-shadow:var(--shadow-paper)}
+.rp-thread{max-width:60ch;margin:20px 0 0;padding:0;list-style:none}
+.rp-thread li{margin-top:8px;padding:12px 14px 13px;border-left:2px solid var(--rule-strong);background:#f6f7f7}
+.rp-thread li.rp-from-claude{border-left-color:var(--accent-paper);background:color-mix(in srgb,var(--accent-paper) 6%,#f6f7f7)}
+.rp-by{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:3px;color:var(--ink-soft);font-size:var(--t-small)}
+.rp-commit{color:var(--accent-paper);font-variant-numeric:tabular-nums}
+.rp-thread p:last-child{font-size:var(--t-read);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+
+@media (max-width:760px){
+  :root{--t-title:40px}
+  body{padding:0 8px 40px}
+  .rp-bar{top:8px;margin-top:8px}
+  .rp-page{padding:28px 20px 32px}
+  .rp-head{grid-template-columns:1fr;gap:20px}
+  .rp-note{grid-template-columns:28px minmax(0,1fr);gap:16px 12px}
+  .rp-fig,.rp-body{grid-column:2}
+}
 @page{size:A4;margin:12mm}
-@media print{.rp-bar{margin-bottom:16px;border:0;padding:0}.rp-button{display:none}body{padding:0;max-width:none}.rp-index a{text-decoration:none}}
+@media print{
+  body.mat-surface{padding:0;background:none}
+  .rp-bar{display:none}
+  .rp-page{max-width:none;margin:0;padding:0;box-shadow:none}
+  .rp-overview{padding:0;background:none}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 `;
