@@ -4,48 +4,62 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>calque</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%23F3EEE4%22/%3E%3Crect%20x%3D%2211%22%20y%3D%2210%22%20width%3D%2230%22%20height%3D%2238%22%20rx%3D%222.5%22%20fill%3D%22none%22%20stroke%3D%22%231C1C1C%22%20stroke-width%3D%222.4%22/%3E%3Crect%20x%3D%2223%22%20y%3D%2217%22%20width%3D%2230%22%20height%3D%2238%22%20rx%3D%222.5%22%20fill%3D%22%23F3EEE4%22%20fill-opacity%3D%220.82%22%20stroke%3D%22%231C1C1C%22%20stroke-width%3D%222.4%22/%3E%3Ccircle%20cx%3D%2238%22%20cy%3D%2236%22%20r%3D%229.5%22%20fill%3D%22none%22%20stroke%3D%22%232F5F9E%22%20stroke-width%3D%221.6%22%20stroke-dasharray%3D%222.5%202.2%22/%3E%3Ccircle%20cx%3D%2238%22%20cy%3D%2236%22%20r%3D%224.2%22%20fill%3D%22%232F5F9E%22/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/page/styles.css" />
     <script type="module" src="/page/app.js"></script>
   </head>
   <body>
+    <header class="bar">
+      <a class="brand" href="/">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#F3EEE4"/><rect x="11" y="10" width="30" height="38" rx="2.5" fill="none" stroke="#1C1C1C" stroke-width="2.4"/><rect x="23" y="17" width="30" height="38" rx="2.5" fill="#F3EEE4" fill-opacity="0.82" stroke="#1C1C1C" stroke-width="2.4"/><circle cx="38" cy="36" r="9.5" fill="none" stroke="#2F5F9E" stroke-width="1.6" stroke-dasharray="2.5 2.2"/><circle cx="38" cy="36" r="4.2" fill="#2F5F9E"/></svg>
+        <span class="brand-name">calque</span>
+      </a>
+      <div class="toolbar" role="toolbar" aria-label="Tools">
+        <button type="button" class="tool has-word" id="toolPin" aria-pressed="true" title="Pin a note (P)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg>
+          <span class="tool-word">Pin</span>
+        </button>
+        <button type="button" class="tool has-word" id="toolHand" aria-pressed="false" title="Pan (H, or hold Space, or drag with the middle button)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15" /></svg>
+          <span class="tool-word">Pan</span>
+        </button>
+        <span class="tool-sep" aria-hidden="true"></span>
+        <button type="button" class="tool" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+        </button>
+        <button type="button" class="tool" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
+        </button>
+        <span class="tool-sep" aria-hidden="true"></span>
+        <button type="button" class="tool has-word" id="toolMarks" aria-pressed="false" title="Hide annotations (A)">
+          <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12" /><circle cx="12" cy="12" r="3" /></svg>
+          <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.1A9.7 9.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.8 3.6M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+          <span class="tool-word">Hide annotations</span>
+        </button>
+        <span class="tool-sep" aria-hidden="true"></span>
+        <button type="button" class="tool" id="zoomOut" title="Zoom out (−, or scroll down)" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
+        </button>
+        <button type="button" class="tool zoom-level" id="zoomFit" title="Fit to window (0)">Fit</button>
+        <button type="button" class="tool" id="zoomIn" title="Zoom in (+, or scroll up)" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
+        </button>
+      </div>
+      <div class="bar-design">
+        <select id="stylePick" aria-label="Design"></select>
+        <div class="rounds" id="rounds" role="group" aria-label="Drawing version"></div>
+      </div>
+    </header>
     <main class="table">
-      <section class="mat" aria-label="Sketch">
+      <section class="mat" aria-label="Drawing">
         <div class="mat-scroll" id="matScroll">
           <div class="sheet" id="sheet"></div>
         </div>
         <p class="mat-message" id="matMessage" hidden></p>
-        <div class="toolbar" role="toolbar" aria-label="Navigation">
-          <button type="button" class="tool" id="toolPin" aria-pressed="true" title="Pin a note (P)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg>
-            <span class="sr">Pin</span>
-          </button>
-          <button type="button" class="tool" id="toolHand" aria-pressed="false" title="Pan (H, or hold Space)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15" /></svg>
-            <span class="sr">Pan</span>
-          </button>
-          <span class="tool-sep" aria-hidden="true"></span>
-          <button type="button" class="tool" id="toolMarks" aria-pressed="false" title="Clear view: hide annotations (A)">
-            <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12" /><circle cx="12" cy="12" r="3" /></svg>
-            <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.1A9.7 9.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.8 3.6M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
-            <span class="sr">Clear view</span>
-          </button>
-          <span class="tool-sep" aria-hidden="true"></span>
-          <button type="button" class="tool" id="zoomOut" title="Zoom out (−)" aria-label="Zoom out">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
-          </button>
-          <button type="button" class="tool zoom-level" id="zoomFit" title="Fit to window (0)">Fit</button>
-          <button type="button" class="tool" id="zoomIn" title="Zoom in (+)" aria-label="Zoom in">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
-          </button>
-        </div>
       </section>
 
       <aside class="panel" aria-label="Notes">
-        <header class="panel-head">
-          <h1 class="style-name" id="styleName">&nbsp;</h1>
-          <select id="stylePick" aria-label="Style"></select>
-          <div class="rounds" id="rounds" role="group" aria-label="Sketch version"></div>
-        </header>
+        <h1 class="sr" id="styleName">&nbsp;</h1>
         <p class="status" id="status" role="status" hidden></p>
         <div class="notes" id="notes"></div>
         <footer class="send">
@@ -54,7 +68,7 @@
             <button type="button" class="quiet" id="copyCheck">Copy</button>
           </p>
           <button type="button" class="primary" id="send" disabled>Nothing to send</button>
-          <a class="report-link" id="report" href="#" title="A printable page of these notes: the sheet, a close-up per note and the replies">Open report</a>
+          <a class="button report-link" id="report" href="#" title="A printable page of these notes: the sheet, a close-up per note and the replies">Open report</a>
         </footer>
       </aside>
     </main>

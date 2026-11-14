@@ -1,8 +1,9 @@
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { drawingAt, findDrawing, type Drawing } from "./drawing";
 import { emptyFeedback, FeedbackError, parseFeedback, type FeedbackFile } from "./feedback";
 
-/** Disk side of review feedback: `styles/<style>/feedback.json` plus `styles/<style>/feedback/`. */
+/** Disk side of the notes: `<design>/feedback.json` plus `<design>/feedback/`, next to the drawing. */
 
 const FEEDBACK = "feedback.json";
 const FILES = "feedback";
@@ -17,7 +18,7 @@ export class CorruptFeedbackError extends Error {
 
 export function listStyles(stylesDir: string): string[] {
   return readdirSync(stylesDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(stylesDir, d.name, "sketch.svg")))
+    .filter((d) => d.isDirectory() && !d.name.startsWith(".") && findDrawing(join(stylesDir, d.name)))
     .map((d) => d.name)
     .sort();
 }
@@ -97,10 +98,35 @@ function filesDir(styleDir: string): string {
   return dir;
 }
 
+/** The design's drawing. The folder is one `listStyles` returned, so it has one unless it was just removed. */
+export function drawingOf(styleDir: string): Drawing {
+  const d = findDrawing(styleDir);
+  if (!d) throw new FeedbackError("not-found", `No drawing in ${styleDir}.`);
+  return d;
+}
+
+/** Copy the drawing as it is now to `feedback/round-<n>.<ext>`. */
 export function snapshotSketch(styleDir: string, round: number): string {
-  const name = `round-${round}.svg`;
-  copyFileSync(join(styleDir, "sketch.svg"), join(filesDir(styleDir), name));
+  const d = drawingOf(styleDir);
+  const name = `round-${round}.${d.ext}`;
+  copyFileSync(d.path, join(filesDir(styleDir), name));
   return `${FILES}/${name}`;
+}
+
+/** A round's snapshot as a drawing, or null when the round or its file is missing. */
+export function snapshotOf(styleDir: string, f: FeedbackFile, round: number): Drawing | null {
+  const r = f.rounds.find((x) => x.n === round);
+  const path = r && feedbackFilePath(styleDir, r.sketchSnapshot);
+  return path ? drawingAt(path, basename(path)) : null;
+}
+
+/** Remove a deleted note's images and area screenshot, so nothing is left behind in `feedback/`. */
+export function removeNoteFiles(styleDir: string, noteId: string): void {
+  const dir = join(styleDir, FILES);
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(`${noteId}-`)) rmSync(join(dir, name), { force: true });
+  }
 }
 
 const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as const;
@@ -132,7 +158,8 @@ function mtime(path: string): number {
 }
 
 export function stamp(styleDir: string): { sketch: number; feedback: number } {
-  return { sketch: mtime(join(styleDir, "sketch.svg")), feedback: mtime(join(styleDir, FEEDBACK)) };
+  const d = findDrawing(styleDir);
+  return { sketch: d ? mtime(d.path) : 0, feedback: mtime(join(styleDir, FEEDBACK)) };
 }
 
 /** Absolute path for `feedback/<name>` when that file exists, else null. Nothing else is reachable. */

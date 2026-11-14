@@ -1,5 +1,5 @@
 // @ts-check
-// Review page: shows a style's sketch, lets the user pin notes on it, and sends them to Claude.
+// Review page: shows a design's drawing, lets the user pin notes on it, and sends them to the agent.
 import {
   apply,
   intersects,
@@ -8,17 +8,20 @@ import {
   normRect,
   partLabel,
   pickPart,
+  multiply as multiplyM,
   placeTarget,
+  placedRect,
   clickRect,
+  clickSize,
   noteRect,
   shotRegion,
 } from "./geometry.js";
 
 /** @typedef {import("./geometry.js").Target} Target */
 /** @typedef {{ by: "user"|"claude", at: string, text: string, commit?: string }} ThreadEntry */
-/** @typedef {{ id: string, round: number|null, status: "draft"|"sent"|"answered"|"done"|"wontfix", target: Target, text: string, images: string[], thread: ThreadEntry[] }} Note */
+/** @typedef {{ id: string, round: number|null, rounds: number[], status: "draft"|"sent"|"answered"|"done"|"wontfix", target: Target, text: string, images: string[], thread: ThreadEntry[] }} Note */
 /** @typedef {{ n: number, sentAt: string, sketchSnapshot: string }} Round */
-/** @typedef {{ version: 1, rounds: Round[], notes: Note[] }} Feedback */
+/** @typedef {{ version: 2, rounds: Round[], notes: Note[] }} Feedback */
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const PAD = 32;
@@ -29,14 +32,14 @@ const SHAFT = 16; // px on screen
 const SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
 const RING = [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6], [4, 4], [-4, 4], [4, -4], [-4, -4]];
 const WORD = { draft: "Draft", sent: "Sent", answered: "Answered", done: "Done", wontfix: "Won't fix" };
-const UNREACHABLE = "Can't reach the review server. Start it with npm run review.";
-const NO_RENDER = "This sketch didn't render, so there's nothing to pin. Fix the spec errors and run npm run sketch.";
+const UNREACHABLE = "Can't reach calque. Start it again with: calque review";
 const EMPTY = "Click the drawing to pin a note. Drag to mark an area.";
 const STORE_KEY = "calque-style";
 const SHOT_PX = 12; // screenshot px per sheet mm
 const SHOT_MAX = 1200; // longest screenshot side, px
 const MARK = "#3b6ea8"; // the accent, for marks burnt into screenshots
-const THUMB_SRC = "review-thumb-src";
+const DRAWING = "calque-drawing"; // the group that holds the drawing itself, apart from the marks
+const THUMB_SRC = "calque-thumb-src"; // a hidden copy of it, which the close-ups show
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
@@ -60,14 +63,18 @@ const ui = {
   toolPin: /** @type {HTMLButtonElement} */ (byId("toolPin")),
   toolHand: /** @type {HTMLButtonElement} */ (byId("toolHand")),
   toolMarks: /** @type {HTMLButtonElement} */ (byId("toolMarks")),
+  undo: /** @type {HTMLButtonElement} */ (byId("undo")),
+  redo: /** @type {HTMLButtonElement} */ (byId("redo")),
 };
 
 export const state = {
   /** @type {string[]} */ styles: [],
   style: "",
-  /** @type {Feedback} */ feedback: { version: 1, rounds: [], notes: [] },
+  /** @type {Feedback} */ feedback: { version: 2, rounds: [], notes: [] },
   /** @type {SVGSVGElement|null} */ svg: null,
   pinnable: false,
+  /** The drawing has no front or back view: notes go on the sheet itself, in its own units. */ sheetMode: false,
+  /** The click area for this sheet when it isn't the A3 default. @type {[number, number]|undefined} */ clickSize: undefined,
   zoom: 1,
   /** The toolbar tool: pin notes, or pan the drawing. @type {"pin"|"hand"} */ tool: "pin",
   /** Space is held: pan for now, whatever the tool. */ spaceHeld: false,
@@ -110,11 +117,30 @@ const json = (method, body) => ({
 
 const stylePath = () => `/${encodeURIComponent(state.style)}`;
 
-/** @param {string} msg @param {boolean} [isError] */
-export function showStatus(msg, isError = false) {
-  ui.status.textContent = msg;
+/** @type {ReturnType<typeof setTimeout>|undefined} */
+let statusTimer;
+
+/**
+ * Say something in the line above the notes. With `action`, a button next to it does that once,
+ * and the line clears itself after a while.
+ * @param {string} msg @param {boolean} [isError] @param {{ label: string, run: () => void }} [action]
+ */
+export function showStatus(msg, isError = false, action) {
+  clearTimeout(statusTimer);
+  ui.status.replaceChildren(msg);
   ui.status.hidden = !msg;
   ui.status.classList.toggle("is-error", isError);
+  if (!action) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "quiet";
+  b.textContent = action.label;
+  b.addEventListener("click", () => {
+    showStatus("");
+    action.run();
+  });
+  ui.status.append(b);
+  statusTimer = setTimeout(() => showStatus(""), 10000);
 }
 
 // ---------- sketch ----------
@@ -122,34 +148,49 @@ export function showStatus(msg, isError = false) {
 /** @param {Element} el */
 const ctm = (el) => /** @type {DOMMatrix} */ (/** @type {SVGGraphicsElement} */ (el).getScreenCTM());
 
-/** @param {string} id */
-const viewEl = (id) => state.svg?.querySelector(`#${id}`) ?? null;
+/** The element a view's positions are measured in: its group, or the sheet itself. @param {string} id */
+const viewEl = (id) => (id === "sheet" ? state.svg : (state.svg?.querySelector(`#${id}`) ?? null));
+
+/** Counts the sheets shown, so anything drawn from a sheet knows when it has been replaced. */
+let sheetGen = 0;
 
 /** Inline an SVG string as the sheet. @param {string} svgText */
 export function showSketch(svgText) {
   const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
   const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.importNode(doc.documentElement, true)));
+  // A drawing may come from someone else: nothing in it gets to run.
+  svg.querySelectorAll("script, foreignObject").forEach((el) => el.remove());
+  for (const el of [svg, ...svg.querySelectorAll("*")]) {
+    for (const a of [...el.attributes]) if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+  }
   svg.removeAttribute("width");
   svg.removeAttribute("height");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `Sketch of ${state.style}`);
+  svg.setAttribute("aria-label", `Drawing of ${state.style}`);
+  // The drawing goes in one group, so the close-ups can show it without the marks drawn over it.
+  const drawing = svgEl("g", { id: DRAWING });
+  drawing.append(...svg.childNodes);
+  svg.append(drawing);
   ui.sheet.replaceChildren(svg);
   state.svg = svg;
-  buildThumbSource(svg);
-  state.pinnable = state.mode === "now" && !!svg.querySelector("#front, #back");
+  sheetGen++;
+  buildThumbSource(drawing);
+  state.sheetMode = !svg.querySelector("#front, #back");
+  state.clickSize = clickSize(svg.viewBox.baseVal?.width ?? 0);
+  state.pinnable = state.mode === "now";
   ui.sheet.classList.toggle("is-locked", !state.pinnable);
-  if (state.mode === "now" && !svg.querySelector("#front, #back")) setMatMessage(NO_RENDER);
-  else if (state.mode !== "now") setMatMessage(`Round ${state.mode}, as sent. Switch to Now to add notes.`);
-  else setMatMessage("");
+  setMatMessage(state.mode === "now" ? "" : `Round ${state.mode}, as sent. Switch to Now to add notes.`);
   layout();
 }
 
 /**
- * One hidden copy of the sheet that every note thumbnail shows through <use>, so a thumbnail costs
- * a few elements rather than a whole copy of the drawing.
- * @param {SVGSVGElement} svg
+ * One hidden copy of the drawing that every close-up shows through <use>. The close-ups can't show
+ * the sheet on screen itself: the marks drawn on it make the browser lay every close-up out again.
+ * The copy keeps its ids, so what it refers to inside itself (clip paths, a PDF's glyphs) still
+ * resolves; an id found twice leads to the same thing either way.
+ * @param {Element} drawing
  */
-function buildThumbSource(svg) {
+function buildThumbSource(drawing) {
   let holder = document.getElementById("thumbHolder");
   if (!holder) {
     holder = /** @type {HTMLElement} */ (/** @type {unknown} */ (document.createElementNS(SVGNS, "svg")));
@@ -158,25 +199,30 @@ function buildThumbSource(svg) {
     holder.setAttribute("class", "thumb-holder");
     document.body.append(holder);
   }
-  const g = svgEl("g", { id: THUMB_SRC });
-  for (const child of svg.childNodes) g.append(child.cloneNode(true));
-  g.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+  const copy = /** @type {Element} */ (drawing.cloneNode(true));
+  copy.id = THUMB_SRC;
   const defs = svgEl("defs", {});
-  defs.append(g);
+  defs.append(copy);
   holder.replaceChildren(defs);
 }
 
 /** @param {Note} n */
 function thumbEl(n) {
-  const [x, y, w, hgt] = shotRegion(n.target);
+  // Where the note is on the sheet shown now; where it was made if that can't be worked out.
+  const placed = placeNote(n);
+  const t = n.target;
+  const [x1, y1, x2, y2] = placed ? placedRect(t, placed) : noteRect(t);
+  const w = Math.max(8, (x2 - x1) * 1.2);
+  const hgt = Math.max(8, (y2 - y1) * 1.2);
+  const x = (x1 + x2) / 2 - w / 2;
+  const y = (y1 + y2) / 2 - hgt / 2;
   const svg = svgEl("svg", { class: "note-thumb", viewBox: `${x} ${y} ${w} ${hgt}`, role: "img" });
   svg.style.aspectRatio = String(w / hgt);
   svg.setAttribute("aria-label", `Close-up of note ${n.id.slice(1)}`);
   svg.append(svgEl("use", { href: `#${THUMB_SRC}` }));
-  const t = n.target;
-  const [x1, y1, x2, y2] = noteRect(t);
   svg.append(svgEl("rect", { class: "thumb-area", x: x1, y: y1, width: x2 - x1, height: y2 - y1 }));
-  if (t.kind === "point") svg.append(svgEl("circle", { class: "thumb-spot", cx: t.sheetAt[0], cy: t.sheetAt[1], r: hgt * 0.025 }));
+  const tip = placed?.tip ?? (t.kind === "point" ? { x: t.sheetAt[0], y: t.sheetAt[1] } : null);
+  if (tip) svg.append(svgEl("circle", { class: "thumb-spot", cx: tip.x, cy: tip.y, r: hgt * 0.025 }));
   const btn = button("", () => focusNote(n));
   btn.className = "note-thumb-btn";
   btn.title = "Zoom to this spot";
@@ -248,15 +294,22 @@ async function saveAreaShot(n) {
 function focusNote(n) {
   selectNote(n.id, "note");
   if (!state.svg) return;
-  const t = n.target;
-  const [cx, cy] =
-    t.kind === "point" ? t.sheetAt : [(t.sheetBox[0] + t.sheetBox[2]) / 2, (t.sheetBox[1] + t.sheetBox[3]) / 2];
+  const placed = placeNote(n);
+  const [x1, y1, x2, y2] = placed ? placedRect(n.target, placed) : noteRect(n.target);
+  const [cx, cy] = [(x1 + x2) / 2, (y1 + y2) / 2];
   if (state.zoom < 3) setZoom(3);
   const at = apply(ctm(state.svg), { x: cx, y: cy });
   const view = ui.scroll.getBoundingClientRect();
   ui.scroll.scrollLeft += at.x - (view.left + ui.scroll.clientWidth / 2);
   ui.scroll.scrollTop += at.y - (view.top + ui.scroll.clientHeight / 2);
   drawOverlay();
+}
+
+/** Sheet units per screen px, from the width the sheet was last given, so nothing has to be measured. @param {SVGSVGElement} svg */
+function unitsPerPx(svg) {
+  const vb = svg.viewBox.baseVal;
+  const px = parseFloat(ui.sheet.style.width);
+  return vb && vb.width && px ? vb.width / px : 1 / ctm(svg).a;
 }
 
 /** @param {string} msg */
@@ -323,7 +376,7 @@ function updateCursor() {
 function setHideMarks(hide) {
   state.hideMarks = hide;
   ui.toolMarks.setAttribute("aria-pressed", String(hide));
-  ui.toolMarks.title = hide ? "Show annotations (A)" : "Clear view: hide annotations (A)";
+  ui.toolMarks.title = hide ? "Show annotations (A)" : "Hide annotations (A)";
   drawOverlay();
 }
 
@@ -340,15 +393,23 @@ function stackAt(x, y) {
   const out = [];
   for (const el of document.elementsFromPoint(x, y)) {
     if (!SHAPES.has(el.tagName) || !state.svg?.contains(el) || el.closest(".review-overlay")) continue;
-    const view = el.closest("#front, #back");
+    // On a plain drawing the whole sheet is the view, and a part with no class goes by its id.
+    const view = state.sheetMode ? el.closest(`#${DRAWING}`) : el.closest("#front, #back");
     /** @type {string[]} */
     const classes = [];
     for (let n = /** @type {Element|null} */ (el); n && n !== view; n = n.parentElement) {
-      classes.push(n.getAttribute("class") ?? "");
+      classes.push(partName(n));
     }
-    out.push({ classes, viewId: view ? /** @type {"front"|"back"} */ (view.id) : null, fillOnly: isFillOnly(el) });
+    const viewId = !view ? null : state.sheetMode ? "sheet" : /** @type {"front"|"back"} */ (view.id);
+    out.push({ classes, viewId, fillOnly: isFillOnly(el) });
   }
   return out;
+}
+
+/** What a part is called: its classes, or on a plain drawing its id when it has no class. @param {Element} el */
+function partName(el) {
+  const c = el.getAttribute("class") ?? "";
+  return c.trim() || !state.sheetMode ? c : (el.getAttribute("id") ?? "");
 }
 
 /** The part under (or within a few px of) a screen point. @param {number} x @param {number} y */
@@ -358,6 +419,7 @@ function partAt(x, y) {
 
 /** The view containing a screen point, else the nearest one. @param {number} x @param {number} y */
 function viewNear(x, y) {
+  if (state.sheetMode) return "sheet";
   let best = /** @type {"front"|"back"|null} */ (null);
   let bestD = Infinity;
   for (const id of /** @type {const} */ (["front", "back"])) {
@@ -383,10 +445,12 @@ function toLocal(el, x, y) {
 
 /** @param {number} x @param {number} y @returns {Target|null} */
 function pointTarget(x, y) {
-  const hit = partAt(x, y);
+  // A plain drawing can be pinned anywhere; a garment only on one of its views.
+  const hit = partAt(x, y) ?? (state.sheetMode ? { view: /** @type {const} */ ("sheet"), parts: [] } : null);
   if (!hit || !state.svg) return null;
   const view = /** @type {Element} */ (viewEl(hit.view));
-  return { kind: "point", view: hit.view, parts: hit.parts, at: toLocal(view, x, y), sheetAt: toLocal(state.svg, x, y) };
+  const size = state.clickSize;
+  return { kind: "point", view: hit.view, parts: hit.parts, at: toLocal(view, x, y), sheetAt: toLocal(state.svg, x, y), ...(size ? { size } : {}) };
 }
 
 /** @param {{x:number,y:number}} a @param {{x:number,y:number}} b @returns {Target|null} */
@@ -400,7 +464,7 @@ function boxTarget(a, b) {
   for (const el of view.querySelectorAll([...SHAPES].join(","))) {
     const r = el.getBoundingClientRect();
     if (!intersects(screen, [r.left, r.top, r.right, r.bottom])) continue;
-    const c = (el.getAttribute("class") ?? "").trim().replace(/-fill$/, "");
+    const c = partName(el).trim().replace(/-fill$/, "");
     if (c && !parts.includes(c)) parts.push(c);
   }
   const [lx1, ly1] = toLocal(view, a.x, a.y);
@@ -425,19 +489,43 @@ function svgEl(tag, attrs) {
   return el;
 }
 
+const IDENTITY = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+/** @type {{ gen: number, views: Map<string, import("./geometry.js").Matrix|null> }} */
+const viewCache = { gen: -1, views: new Map() };
+
+/**
+ * A view's own units → sheet units, or null when the sheet has no such view. It depends only on the
+ * drawing, not on zoom or scroll, so it is worked out once per sheet: asking the browser for it
+ * while notes are being drawn forces a layout each time.
+ * @param {string} id
+ */
+function viewToSheet(id) {
+  if (viewCache.gen !== sheetGen) {
+    viewCache.gen = sheetGen;
+    viewCache.views.clear();
+  }
+  if (!viewCache.views.has(id)) {
+    const view = viewEl(id);
+    const svg = state.svg;
+    viewCache.views.set(id, view && svg ? multiplyM(invert(ctm(svg)), ctm(view)) : null);
+  }
+  return viewCache.views.get(id) ?? null;
+}
+
 /** Where a note sits on the shown sheet (sheet mm), from garment mm through that sheet's own view transform. */
 function placeNote(/** @type {Note} */ n) {
   if (!state.svg) return null;
-  const view = viewEl(n.target.view);
-  if (view) return placeTarget(n.target, ctm(view), ctm(state.svg));
+  const m = viewToSheet(n.target.view);
+  if (m) return placeTarget(n.target, m, IDENTITY);
   // No view on this sheet: a round snapshot falls back to where the note was made; a live sheet
   // that didn't render has nowhere to put it.
   return state.mode === "now" ? null : placeTarget(n.target, null, null);
 }
 
 function visibleNotes() {
-  if (state.mode === "now") return state.feedback.notes;
-  return state.feedback.notes.filter((n) => n.round === state.mode);
+  const mode = state.mode;
+  if (mode === "now") return state.feedback.notes;
+  return state.feedback.notes.filter((n) => n.rounds.includes(mode));
 }
 
 /**
@@ -450,7 +538,7 @@ export function drawOverlay() {
   if (!svg) return;
   svg.querySelector(".review-overlay")?.remove();
   if (state.hideMarks) return;
-  const k = 1 / ctm(svg).a; // sheet mm per screen px
+  const k = unitsPerPx(svg); // sheet units per screen px
   const g = svgEl("g", { class: "review-overlay" });
   for (const n of visibleNotes()) {
     const at = placeNote(n);
@@ -458,7 +546,7 @@ export function drawOverlay() {
     const pin = svgEl("g", { class: "review-pin", "data-id": n.id, "data-status": n.status });
     if (n.id === state.selected) pin.classList.add("is-hot");
     const tip = at.tip ? /** @type {{x:number,y:number}} */ (at.tip) : null;
-    const [x1, y1, x2, y2] = tip ? clickRect(tip.x, tip.y) : /** @type {[number,number,number,number]} */ (at.rect);
+    const [x1, y1, x2, y2] = placedRect(n.target, at);
     pin.append(
       svgEl("rect", {
         class: "area",
@@ -699,32 +787,92 @@ function noteEl(n) {
   return el;
 }
 
-/** Rebuild the notes list. A textarea being typed in is kept as is (same element, same caret). */
+/** @type {Map<string, { key: string, el: HTMLElement }>} the note elements on the page, by note id */
+const noteEls = new Map();
+/** @type {Map<string, HTMLElement>} the group elements on the page, by title */
+const groupEls = new Map();
+
+/**
+ * Make `parent`'s children from `from` onwards exactly `wanted`, in order, moving only the ones
+ * that are out of place. Moving a note redraws its close-up, so the fewer moves the better.
+ * @param {Element} parent @param {Element|null} from @param {Element[]} wanted
+ */
+function arrange(parent, from, wanted) {
+  let at = from;
+  for (const el of wanted) {
+    if (el === at) at = at.nextElementSibling;
+    else parent.insertBefore(el, at);
+  }
+  while (at) {
+    const next = at.nextElementSibling;
+    at.remove();
+    at = next;
+  }
+}
+
+/** Everything a note's element is drawn from. While it stays the same, the element is kept. @param {Note} n */
+function noteKey(n) {
+  // The text of a draft lives in its textarea, so typing doesn't count as a change.
+  const typed = n.status === "draft" && n.thread.length === 0;
+  return JSON.stringify([typed ? { ...n, text: "" } : n, reopening.has(n.id), state.mode, state.style, sheetGen]);
+}
+
+/**
+ * Bring the notes list up to date. Only notes that changed are rebuilt; the rest keep their
+ * elements, so a reply to one note costs one note. A textarea being typed in keeps its caret.
+ */
 export function renderNotes() {
   const active = /** @type {HTMLElement|null} */ (document.activeElement);
-  const keepId = active instanceof HTMLTextAreaElement ? active.dataset.id ?? null : null;
-  const keepReopen = active instanceof HTMLTextAreaElement ? active.dataset.reopen ?? null : null;
-  const kept = keepId || keepReopen ? active : null;
+  const kept = active instanceof HTMLTextAreaElement && (active.dataset.id || active.dataset.reopen) ? active : null;
 
   const notes = visibleNotes();
-  const frag = document.createDocumentFragment();
-  if (state.mode === "now" && notes.length === 0) frag.append(h("p", "empty", EMPTY));
-  if (state.mode !== "now" && notes.length === 0) frag.append(h("p", "empty", "No notes in this round."));
-  for (const g of GROUPS) {
-    const list = notes.filter(g.has).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
-    if (!list.length) continue;
-    const group = h(g.closed ? "details" : "section", "group");
-    group.append(h(g.closed ? "summary" : "h2", undefined, `${g.title} (${list.length})`));
-    for (const n of list) group.append(noteEl(n));
-    frag.append(group);
-  }
-  ui.notes.replaceChildren(frag);
+  const groups = GROUPS.map((g) => ({
+    g,
+    list: notes.filter(g.has).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1))),
+  })).filter((x) => x.list.length);
 
-  if (kept) {
-    const sel = keepId ? `textarea[data-id="${keepId}"]` : `textarea[data-reopen="${keepReopen}"]`;
-    const fresh = ui.notes.querySelector(sel);
-    if (fresh) fresh.replaceWith(kept);
-    /** @type {HTMLTextAreaElement} */ (kept).focus();
+  for (const n of notes) {
+    const key = noteKey(n);
+    const old = noteEls.get(n.id);
+    if (old?.key === key) {
+      // A kept draft shows what the file says, unless the user is in the middle of typing it.
+      const ta = /** @type {HTMLTextAreaElement|null} */ (old.el.querySelector("textarea[data-id]"));
+      if (ta && ta !== active && !saveTimers.has(n.id) && ta.value !== n.text) ta.value = n.text;
+      continue;
+    }
+    const el = noteEl(n);
+    if (old?.el.isConnected) old.el.replaceWith(el);
+    noteEls.set(n.id, { key, el });
+  }
+  const shown = new Set(notes.map((n) => n.id));
+  for (const id of [...noteEls.keys()]) if (!shown.has(id)) noteEls.delete(id);
+
+  /** @type {Element[]} */
+  const top = [];
+  if (notes.length === 0) top.push(h("p", "empty", state.mode === "now" ? EMPTY : "No notes in this round."));
+  for (const { g, list } of groups) {
+    let group = groupEls.get(g.title);
+    if (!group) {
+      group = h(g.closed ? "details" : "section", "group");
+      group.append(h(g.closed ? "summary" : "h2"));
+      groupEls.set(g.title, group);
+    }
+    const head = /** @type {Element} */ (group.firstElementChild);
+    const title = `${g.title} (${list.length})`;
+    if (head.textContent !== title) head.textContent = title;
+    arrange(group, head.nextElementSibling, list.map((n) => /** @type {{ el: HTMLElement }} */ (noteEls.get(n.id)).el));
+    top.push(group);
+  }
+  arrange(ui.notes, ui.notes.firstElementChild, top);
+
+  for (const el of ui.notes.querySelectorAll(".note")) el.classList.toggle("is-selected", el.getAttribute("data-id") === state.selected);
+  if (kept && document.activeElement !== kept) {
+    // The note being typed in was rebuilt or moved: put the very same textarea back, caret and all.
+    if (!kept.isConnected) {
+      const sel = kept.dataset.id ? `textarea[data-id="${kept.dataset.id}"]` : `textarea[data-reopen="${kept.dataset.reopen}"]`;
+      ui.notes.querySelector(sel)?.replaceWith(kept);
+    }
+    if (kept.isConnected) kept.focus();
   }
   updateSend();
 }
@@ -741,7 +889,7 @@ function updateSend() {
         : `Send ${drafts.length} ${drafts.length === 1 ? "note" : "notes"}`;
 }
 
-/** @param {string} id @param {"pin"|"note"} from */
+/** @param {string|null} id @param {"pin"|"note"} from */
 function selectNote(id, from) {
   state.selected = id;
   ui.notes.querySelectorAll(".note").forEach((el) => el.classList.toggle("is-selected", el.getAttribute("data-id") === id));
@@ -755,11 +903,60 @@ function selectNote(id, from) {
 
 // ---------- actions ----------
 
-/** @param {Target} target */
-async function createNote(target) {
+/**
+ * A step that can be taken back. Running it does the opposite of what was done and gives the step
+ * that would redo it, or nothing when it could not be done.
+ * @typedef {{ run: () => Promise<Step|null|undefined> }} Step
+ */
+
+/**
+ * What Undo takes back and Redo does again, newest last: pinning a note and deleting one. Sending
+ * can't be taken back, since the notes have gone to the agent; typing has the text box's own undo.
+ */
+const steps = { undo: /** @type {Step[]} */ ([]), redo: /** @type {Step[]} */ ([]) };
+
+function updateHistoryButtons() {
+  ui.undo.disabled = steps.undo.length === 0;
+  ui.redo.disabled = steps.redo.length === 0;
+}
+
+/** A new action by the user: it can be undone, and whatever was waiting to be redone no longer applies. @param {Step} step */
+function remember(step) {
+  steps.undo.push(step);
+  steps.redo.length = 0;
+  updateHistoryButtons();
+}
+
+/** @param {"undo"|"redo"} which */
+async function stepBack(which) {
+  const step = steps[which].pop();
+  if (!step) return showStatus(which === "undo" ? "Nothing to undo." : "Nothing to redo.");
+  const opposite = await step.run().catch(() => null);
+  if (opposite) steps[which === "undo" ? "redo" : "undo"].push(opposite);
+  updateHistoryButtons();
+}
+
+/** Taking back a pin: delete the note, if it is still only a draft. @param {Note} note @returns {Step} */
+const unpin = (note) => ({
+  run: async () => {
+    const now = findNote(note);
+    if (!now) return null;
+    if (now.status !== "draft" || now.thread.length) {
+      showStatus(`Note ${note.id.slice(1)} has been sent, so it stays.`);
+      return null;
+    }
+    return putBack(await removeNote(now));
+  },
+});
+
+/** Taking back a delete: pin the note again, in the same place and with its words. @param {Note} gone @returns {Step} */
+const putBack = (gone) => ({ run: async () => unpin(await addNote(gone.target, gone.text)) });
+
+/** Pin a note. @param {Target} target @param {string} [text] @returns {Promise<Note>} */
+async function addNote(target, text = "") {
   if (state.hideMarks) setHideMarks(false); // show the pin you just placed
   /** @type {Note} */
-  const note = await api(`${stylePath()}/notes`, json("POST", { target, text: "" }));
+  const note = await api(`${stylePath()}/notes`, json("POST", { target, text }));
   state.feedback = { ...state.feedback, notes: [...state.feedback.notes, note] };
   state.selected = note.id;
   renderNotes();
@@ -768,15 +965,47 @@ async function createNote(target) {
   ta?.focus();
   ta?.scrollIntoView({ block: "nearest" });
   track(saveAreaShot(note)).catch(() => showStatus("Couldn't save the area screenshot. The note itself is saved.", true));
+  return note;
 }
 
-/** @param {Note} n */
-async function deleteNote(n) {
+/** Delete a draft note. Gives the note as it was. @param {Note} n @returns {Promise<Note>} */
+async function removeNote(n) {
   clearTimeout(saveTimers.get(n.id));
+  saveTimers.delete(n.id);
+  const gone = findNote(n) ?? n;
   await api(`${stylePath()}/notes/${n.id}`, { method: "DELETE" });
   state.feedback = { ...state.feedback, notes: state.feedback.notes.filter((x) => x.id !== n.id) };
+  if (state.selected === n.id) state.selected = null;
   renderNotes();
   drawOverlay();
+  return gone;
+}
+
+/** The user pins a note. @param {Target} target */
+async function createNote(target) {
+  remember(unpin(await addNote(target)));
+}
+
+/** The user deletes a note. @param {Note} n */
+async function deleteNote(n) {
+  const gone = await removeNote(n);
+  remember(putBack(gone));
+  // Words are worth a second chance in plain sight, as well as in Undo.
+  if (gone.text.trim()) showStatus(`Deleted note ${n.id.slice(1)}.`, false, { label: "Undo", run: () => stepBack("undo") });
+}
+
+/** The Delete key on the note picked on the drawing. Only a note that hasn't been sent can go. */
+function deleteSelected() {
+  const n = state.feedback.notes.find((x) => x.id === state.selected);
+  if (!n || state.mode !== "now") return;
+  const no = n.id.slice(1);
+  if (n.status !== "draft" || n.thread.length) {
+    showStatus(`Note ${no} has been sent, so it stays. Reopen it to add to it.`);
+    return;
+  }
+  // An attached image can't be put back, so ask first.
+  if (n.images.some((p) => !/-area\.png$/.test(p)) && !confirm(`Delete note ${no} and its attached image?`)) return;
+  deleteNote(n).catch(() => {});
 }
 
 /** @param {Note} n */
@@ -839,7 +1068,7 @@ async function setMode(mode) {
   state.mode = mode;
   reopening.clear();
   reopenText.clear();
-  const path = mode === "now" ? `${stylePath()}/sketch.svg` : `${stylePath()}/files/feedback/round-${mode}.svg`;
+  const path = `${stylePath()}/sketch.svg${mode === "now" ? "" : `?round=${mode}`}`;
   showSketch(await api(path));
   renderAll();
 }
@@ -850,17 +1079,12 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 /** @type {{ style: string, sketch: number, feedback: number } | null} */
 let lastStamp = null;
 
-/** Swap in a new sketch, fading if motion is allowed. Pins are re-placed from garment mm. */
+/** Swap in a new drawing as soon as it arrives. Pins are re-placed on it, and the close-ups redrawn. */
 async function refreshSketch() {
   const svg = await api(`${stylePath()}/sketch.svg`);
   if (state.mode !== "now") return;
-  if (!reducedMotion()) {
-    ui.sheet.classList.add("is-fading");
-    await new Promise((r) => setTimeout(r, 150));
-  }
   showSketch(svg);
-  drawOverlay();
-  ui.sheet.classList.remove("is-fading");
+  renderNotes();
 }
 
 /** Take the file from disk, keeping any text the user is typing or hasn't saved yet. */
@@ -874,8 +1098,11 @@ async function refreshFeedback() {
     const typing = n.status === "draft" && local?.status === "draft" && (saveTimers.has(n.id) || active === n.id);
     return typing && local ? { ...n, text: local.text } : n;
   });
+  const next = { ...fresh, notes };
+  // Most changes to the file are this page's own saves, which it already shows.
+  if (JSON.stringify(next) === JSON.stringify(state.feedback)) return;
   const arrived = notes.filter((n) => n.status !== "draft" && n.status !== "sent" && before.get(n.id)?.status === "sent");
-  state.feedback = { ...fresh, notes };
+  state.feedback = next;
   renderAll();
   if (!reducedMotion()) {
     for (const n of arrived) {
@@ -885,24 +1112,66 @@ async function refreshFeedback() {
   }
 }
 
+/** Stamps are handled one at a time, in the order they arrive. */
+let checking = Promise.resolve();
+
+/**
+ * Act on a design's stamp: fetch whichever of the drawing and the notes has changed since the last one.
+ * @param {string} style @param {{ sketch: number, feedback: number }} s
+ */
+function onStamp(style, s) {
+  checking = checking
+    .then(async () => {
+      if (style !== state.style || state.loadFailed) return;
+      if (lastStamp?.style === style) {
+        if (s.sketch !== lastStamp.sketch && state.mode === "now") await refreshSketch();
+        if (s.feedback !== lastStamp.feedback) await refreshFeedback();
+      }
+      lastStamp = { style, ...s };
+    })
+    .catch(() => {}); // the status line already says what went wrong; the next stamp tries again
+  return checking;
+}
+
+/** @type {EventSource|null} the server's stream of changes for the design on screen */
+let live = null;
+let liveStyle = "";
+
+/** Listen for changes to the design on screen. The server sends a stamp the moment a file changes. */
+function listen() {
+  if (live && liveStyle === state.style && live.readyState !== EventSource.CLOSED) return;
+  live?.close();
+  live = null;
+  liveStyle = state.style;
+  if (!state.style) return;
+  const style = state.style;
+  live = new EventSource(`/api/styles${stylePath()}/events`);
+  live.onmessage = (e) => {
+    try {
+      onStamp(style, JSON.parse(e.data));
+    } catch {
+      // not a stamp
+    }
+  };
+}
+
+/**
+ * Every 2 seconds: retry a design that failed to load, and, only while the live stream is down,
+ * ask for the stamp instead. With the stream up this does nothing.
+ */
 async function poll() {
   try {
     const style = state.style;
     if (style && state.loadFailed) {
-      await loadStyle(); // retry until the style loads (e.g. its feedback.json has been fixed)
+      await loadStyle(); // retry until the design loads (e.g. its feedback.json has been fixed)
     } else if (style) {
-      /** @type {{ sketch: number, feedback: number }} */
-      const s = await api(`${stylePath()}/stamp`, undefined, { keepStatus: true });
-      if (style === state.style) {
-        if (lastStamp?.style === style) {
-          if (s.sketch !== lastStamp.sketch && state.mode === "now") await refreshSketch();
-          if (s.feedback !== lastStamp.feedback) await refreshFeedback();
-        }
-        lastStamp = { style, ...s };
+      listen();
+      if (live?.readyState !== EventSource.OPEN) {
+        await onStamp(style, await api(`${stylePath()}/stamp`, undefined, { keepStatus: true }));
       }
     }
   } catch {
-    // The status line already says what went wrong; keep polling.
+    // The status line already says what went wrong; keep trying.
   }
   setTimeout(poll, 2000);
 }
@@ -981,11 +1250,11 @@ function updateHover() {
   const svg = state.svg;
   svg?.querySelector(".review-hover")?.remove();
   const p = hoverAt;
-  const over = !!p && !!svg && state.pinnable && !panning() && !drag && !p.onPin && !!partAt(p.x, p.y);
+  const over = !!p && !!svg && state.pinnable && !panning() && !drag && !p.onPin && (state.sheetMode || !!partAt(p.x, p.y));
   ui.sheet.classList.toggle("is-over-garment", over);
   if (!over || !svg || !p) return;
   const at = apply(invert(ctm(svg)), p);
-  const [x1, y1, x2, y2] = clickRect(at.x, at.y);
+  const [x1, y1, x2, y2] = clickRect(at.x, at.y, state.clickSize);
   const k = 1 / ctm(svg).a;
   svg.append(
     svgEl("rect", {
@@ -1064,14 +1333,16 @@ ui.scroll.addEventListener("pointercancel", endPan);
 // Middle-click on Linux pastes or starts autoscroll; we use it to pan.
 ui.scroll.addEventListener("auxclick", (e) => e.button === 1 && e.preventDefault());
 
-// Pinch on a trackpad, or Ctrl/⌘ + wheel, zooms around the cursor. A plain wheel or two fingers scroll.
+// The wheel over the drawing zooms around the cursor, as does a pinch on a trackpad. Moving about is
+// the Pan tool, Space or the middle button. A pinch arrives as small Ctrl+wheel steps, so it gets a
+// stronger pull than a wheel notch, which is about 100 at once.
 ui.scroll.addEventListener(
   "wheel",
   (e) => {
-    if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
-    setZoom(state.zoom * Math.exp(-Math.max(-100, Math.min(100, dy)) * 0.01), { x: e.clientX, y: e.clientY });
+    const pull = e.ctrlKey || e.metaKey ? 0.01 : 0.0025;
+    setZoom(state.zoom * Math.exp(-Math.max(-100, Math.min(100, dy)) * pull), { x: e.clientX, y: e.clientY });
   },
   { passive: false },
 );
@@ -1086,6 +1357,15 @@ ui.scroll.addEventListener("dblclick", (e) => {
 const isTyping = (t) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 document.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "z" || key === "y")) {
+    // In a text box these undo and redo typing, unless there is none: then they act on the pin itself.
+    const box = e.target;
+    if (isTyping(box) && !(box instanceof HTMLTextAreaElement && box.value === "")) return;
+    e.preventDefault();
+    stepBack(key === "y" || e.shiftKey ? "redo" : "undo");
+    return;
+  }
   if (isTyping(e.target) || e.altKey) return;
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === " " && !mod) {
@@ -1096,7 +1376,13 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (e.key === "+" || e.key === "=") setZoom(state.zoom * 1.5);
+  if (!mod && (e.key === "Delete" || e.key === "Backspace")) {
+    if (!state.selected) return;
+    deleteSelected();
+  } else if (e.key === "Escape") {
+    if (!state.selected) return;
+    selectNote(null, "note");
+  } else if (e.key === "+" || e.key === "=") setZoom(state.zoom * 1.5);
   else if (e.key === "-" || e.key === "_") setZoom(state.zoom / 1.5);
   else if (e.key === "0") setZoom(1);
   else if (!mod && (e.key === "h" || e.key === "H")) setTool("hand");
@@ -1119,6 +1405,8 @@ window.addEventListener("blur", releaseSpace);
 ui.toolPin.addEventListener("click", () => setTool("pin"));
 ui.toolHand.addEventListener("click", () => setTool("hand"));
 ui.toolMarks.addEventListener("click", () => setHideMarks(!state.hideMarks));
+ui.undo.addEventListener("click", () => stepBack("undo"));
+ui.redo.addEventListener("click", () => stepBack("redo"));
 ui.zoomIn.addEventListener("click", () => setZoom(state.zoom * 1.5));
 ui.zoomOut.addEventListener("click", () => setZoom(state.zoom / 1.5));
 ui.zoomFit.addEventListener("click", () => setZoom(1));
@@ -1156,6 +1444,9 @@ ui.stylePick.addEventListener("change", () => {
 new ResizeObserver(() => layout()).observe(ui.scroll);
 
 export async function loadStyle() {
+  steps.undo.length = 0;
+  steps.redo.length = 0;
+  updateHistoryButtons();
   state.mode = "now";
   state.selected = null;
   state.zoom = 1;
@@ -1175,13 +1466,14 @@ export async function loadStyle() {
     state.feedback = fb;
     showSketch(svg);
     renderAll();
+    listen();
   } catch {
     if (style !== state.style) return;
     // Show nothing of the previous style; the status line keeps the error and the poll retries.
     state.loadFailed = true;
     state.svg = null;
     state.pinnable = false;
-    state.feedback = { version: 1, rounds: [], notes: [] };
+    state.feedback = { version: 2, rounds: [], notes: [] };
     ui.sheet.replaceChildren();
     ui.rounds.replaceChildren();
     ui.notes.replaceChildren();
@@ -1190,20 +1482,39 @@ export async function loadStyle() {
   }
 }
 
-async function init() {
-  state.styles = await api("");
+/** Fill the design picker from the folder as it is now, so a design added since shows up. */
+async function loadStyles() {
+  /** @type {string[]} */
+  const styles = await api("", undefined, { keepStatus: true });
+  if (styles.join("\n") === state.styles.join("\n")) return;
+  state.styles = styles;
   ui.stylePick.replaceChildren(
-    ...state.styles.map((s) => {
+    ...styles.map((s) => {
       const o = document.createElement("option");
       o.value = o.textContent = s;
       return o;
     }),
   );
+  if (styles.includes(state.style)) ui.stylePick.value = state.style;
+}
+ui.stylePick.addEventListener("pointerdown", () => loadStyles().catch(() => {}));
+ui.stylePick.addEventListener("focus", () => loadStyles().catch(() => {}));
+
+async function init() {
+  await loadStyles();
+  if (!state.styles.length) {
+    setMatMessage("No designs here yet. Add a folder with a drawing in it (SVG, PNG, JPEG, WebP or PDF).");
+    return;
+  }
   let saved = null;
   try {
     saved = localStorage.getItem(STORE_KEY);
   } catch {}
-  state.style = saved && state.styles.includes(saved) ? saved : state.styles[0];
+  // A link back from a report names its design; otherwise the one last looked at.
+  const asked = new URLSearchParams(location.search).get("design");
+  const pick = [asked, saved].find((s) => s && state.styles.includes(s));
+  state.style = pick ?? state.styles[0];
+  if (asked) history.replaceState(null, "", location.pathname);
   ui.stylePick.value = state.style;
   await loadStyle();
 }
