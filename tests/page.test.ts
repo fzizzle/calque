@@ -252,6 +252,38 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await page.locator("#undo").isDisabled()).toBe(false);
   }, 30000);
 
+  it("settings open from the name, keep their keys to themselves, last a reload and carry to the report", async () => {
+    await open("tee");
+    const root = page.locator("html");
+    await page.click("#settingsOpen");
+    await expect.poll(() => page.locator("#settings").isVisible()).toBe(true);
+    await page.click('#settings [data-setting="tint"] [data-value="green"]');
+    await page.click('#settings [data-setting="theme"] [data-value="dark"]');
+    expect(await root.getAttribute("data-tint")).toBe("green");
+    expect(await root.getAttribute("data-theme")).toBe("dark");
+    expect(await page.locator('[data-value="green"]').getAttribute("aria-checked")).toBe("true");
+    // "A" in settings doesn't hide the annotations; Space presses the focused option; Escape closes.
+    await page.focus('#settings [data-setting="size"] [data-value="large"]');
+    await page.keyboard.press("a");
+    expect(await page.locator("#toolMarks").getAttribute("aria-pressed")).toBe("false");
+    await page.keyboard.press(" ");
+    expect(await root.getAttribute("data-size")).toBe("large");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("#settings").isVisible()).toBe(false);
+
+    await page.reload();
+    await page.waitForSelector("#sheet svg");
+    expect(await root.getAttribute("data-tint")).toBe("green");
+    expect(await root.getAttribute("data-theme")).toBe("dark");
+
+    const [report] = await Promise.all([page.waitForEvent("popup"), page.click("#report")]);
+    await report.waitForLoadState();
+    expect(new URL(report.url()).searchParams.get("colour")).toBe("green");
+    expect(await report.locator("html").getAttribute("data-tint")).toBe("green");
+    expect(await report.locator("html").getAttribute("data-theme")).toBe("dark");
+    await report.close();
+  }, 30000);
+
   it("the report leads back to the design it came from", async () => {
     // "tee" is not the first design, so landing on it shows the link carried its name.
     await page.goto(`${base}/api/styles/tee/report`);

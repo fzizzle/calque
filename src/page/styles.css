@@ -1,45 +1,35 @@
-/* calque: a plain canvas and an inspector panel. One accent marks what needs you. */
+/* calque's review page. Tokens, colour presets and shared surfaces are in theme.css.
+   The drawing lies on a cutting mat; the toolbar and the notes panel are sheets of vellum floating
+   over it, so the drawing slides under them when you pan. */
 
-:root {
-  color-scheme: light;
-  --canvas: #e6e6e6;
-  --paper: #ffffff;
-  --panel: #fafafa;
-  --ink: #1f1f1f;
-  --ink-soft: #6b6b6b;
-  --rule: #e2e2e2;
-  --rule-strong: #c9c9c9;
-  --control: #ffffff;
-  --hover: rgb(0 0 0 / 0.06);
-  --accent: #3b6ea8;
-  --on-accent: #ffffff;
-  --brand: #2f5f9e; /* the logo's own blue */
-  --danger: #b3412f;
-  /* Annotation colours: greys, and the one accent for what needs you. The sheet is white paper in
-     both themes, so these stay the same in dark mode. */
-  --pin-open: #4a4a4a; /* draft and sent: waiting on the agent */
-  --pin-answered: #3b6ea8; /* a reply came: your turn */
-  --pin-done: #9a9a9a;
-  --mark: #3b6ea8; /* the area a click or drag is about to capture */
-  --font: Helvetica, Arial, "Liberation Sans", sans-serif; /* one face, named; never system-ui */
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100% 112%;
+  font-display: swap;
+  src: url("/page/fonts/archivo-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --canvas: #2a2a2a;
-    --panel: #1e1e1e;
-    --ink: #e8e8e8;
-    --ink-soft: #9a9a9a;
-    --rule: #333333;
-    --rule-strong: #4a4a4a;
-    --control: #262626;
-    --hover: rgb(255 255 255 / 0.07);
-    --accent: #7ea6d6;
-    --on-accent: #10202f;
-    --brand: #7ea6d6;
-    --danger: #e08a7a;
-  }
+@font-face {
+  font-family: "Archivo";
+  font-style: normal;
+  font-weight: 400 600;
+  font-stretch: 100% 112%;
+  font-display: swap;
+  src: url("/page/fonts/archivo-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --gap: 14px;
+  --bar-h: 56px;
+  --panel-w: 352px;
+}
+
+:root[data-size="large"] {
+  --panel-w: 380px;
 }
 
 * {
@@ -57,10 +47,10 @@ body {
 }
 
 body {
-  background: var(--canvas);
+  overflow: hidden;
   color: var(--ink);
   font-family: var(--font);
-  font-size: 13px;
+  font-size: var(--t-ui);
   line-height: 1.45;
 }
 
@@ -71,71 +61,37 @@ textarea {
   color: inherit;
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* ---- layout ---- */
-
-body {
-  display: flex;
-  flex-direction: column;
-}
+/* ---- the mat and the drawing ---- */
 
 .table {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-}
-
-/* ---- top bar: the name, the tools, and which drawing is on the table ---- */
-
-.bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  min-height: 52px;
-  padding: 8px 16px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--rule-strong);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--brand);
-  text-decoration: none;
-}
-
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1);
-}
-
-.brand-name {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1;
-}
-
-.bar-design {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
+  position: fixed;
+  inset: 0;
 }
 
 .mat {
-  position: relative;
-  min-width: 0;
-  background: var(--canvas);
+  position: absolute;
+  inset: 0;
+}
+
+/* The mat runs under the toolbar and the panel. Its padding is the part they leave clear: the
+   drawing fits there, and slides under the vellum when zoomed or panned. */
+.mat-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  display: grid;
+  padding: calc(var(--bar-h) + 2 * var(--gap) + 10px) calc(var(--panel-w) + 2 * var(--gap) + 24px) calc(2 * var(--gap) + 10px)
+    calc(2 * var(--gap) + 10px);
+  scrollbar-width: none;
 }
 
 .mat-scroll.is-panning,
@@ -149,23 +105,11 @@ body {
   user-select: none;
 }
 
-.mat-scroll {
-  position: absolute;
-  inset: 0;
-  overflow: auto;
-  display: grid;
-  padding: 32px;
-}
-
 .sheet {
   margin: auto;
   background: var(--paper);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-paper);
   touch-action: none;
-  cursor: default;
-}
-
-.sheet.is-locked {
   cursor: default;
 }
 
@@ -179,41 +123,82 @@ body {
 
 .mat-message {
   position: absolute;
-  left: 50%;
-  top: 24px;
+  top: calc(var(--bar-h) + 2 * var(--gap));
+  left: calc((100% - var(--panel-w) - var(--gap)) / 2);
   transform: translateX(-50%);
   margin: 0;
-  max-width: min(36rem, calc(100% - 32px));
-  padding: 6px 12px;
-  background: var(--panel);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
+  max-width: min(36rem, calc(100% - var(--panel-w) - 4 * var(--gap)));
+  padding: 8px 14px;
+  border-radius: var(--r-control);
+  background: var(--vellum-strong);
+  box-shadow: var(--shadow-key);
   color: var(--ink-soft);
+}
+
+/* ---- the toolbar: only tools for the work ---- */
+
+.bar {
+  position: fixed;
+  z-index: 3;
+  top: var(--gap);
+  left: var(--gap);
+  right: calc(var(--panel-w) + 2 * var(--gap));
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 9px;
+}
+
+/* The name is also the way into settings. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: 38px;
+  padding: 0 8px 0 5px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.brand:hover,
+.brand[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.brand-mark {
+  width: 28px;
+  height: 28px;
+}
+
+.brand-name {
+  font-size: var(--t-head);
+}
+
+.brand-more {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
 }
 
-.tool {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 34px;
-  height: 34px;
-  padding: 0 8px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 6px;
-  background: var(--control);
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.tool.has-word {
-  padding: 0 11px 0 9px;
+.toolbar .zoom {
+  margin-left: auto;
 }
 
 .tool svg {
@@ -227,22 +212,9 @@ body {
   stroke-linejoin: round;
 }
 
-.tool:hover {
-  border-color: var(--ink-soft);
-}
-
-/* The tool in hand is the one solid thing in the bar. */
-.tool[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.tool:disabled {
-  color: var(--ink-soft);
-  opacity: 0.5;
-  cursor: default;
-  border-color: var(--rule-strong);
+/* The tool in hand is a raised key with the accent. */
+.well > .tool[aria-pressed="true"] {
+  color: var(--accent);
 }
 
 .zoom-level {
@@ -250,74 +222,97 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.tool-sep {
-  width: 1px;
-  height: 22px;
-  margin: 0 6px;
-  background: var(--rule-strong);
+.well > .zoom-level {
+  color: var(--ink);
 }
 
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+#toolMarks .eye-shut,
+#toolMarks[aria-pressed="true"] .eye-open {
+  display: none;
 }
 
-/* ---- panel ---- */
+#toolMarks[aria-pressed="true"] .eye-shut {
+  display: block;
+}
+
+/* ---- the notes panel ---- */
 
 .panel {
+  position: absolute;
+  z-index: 2;
+  top: var(--gap);
+  right: var(--gap);
+  bottom: var(--gap);
+  width: var(--panel-w);
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  background: var(--panel);
-  border-left: 1px solid var(--rule);
+  overflow: hidden;
 }
 
-#stylePick {
-  max-width: 220px;
+.panel-head {
+  padding: 14px 18px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The design picker reads as the panel's heading. */
+.design-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  margin-left: -6px;
+  border-radius: var(--r-control);
+}
+
+.design-pick:hover {
+  background: var(--hover);
+}
+
+.design-pick select {
+  appearance: none;
+  field-sizing: content; /* as wide as the name shown, so the chevron sits right after it */
+  max-width: 100%;
   height: 34px;
-  padding: 0 8px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 6px;
-  background: var(--control);
-  font-weight: 600;
+  padding: 0 28px 0 6px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--t-head);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.design-pick select option {
+  font: 400 var(--t-ui) var(--font);
+  letter-spacing: 0;
+}
+
+.design-pick svg {
+  position: absolute;
+  right: 8px;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 
 .rounds {
-  display: flex;
+  width: fit-content;
+  margin-top: 10px;
 }
 
 .rounds:empty {
   display: none;
 }
 
-.rounds button {
-  height: 34px;
-  padding: 0 11px;
-  border: 1px solid var(--rule-strong);
-  background: var(--control);
-  cursor: pointer;
-}
-
-.rounds button + button {
-  border-left: 0;
-}
-
-.rounds button:first-child {
-  border-radius: 6px 0 0 6px;
-}
-
-.rounds button:last-child {
-  border-radius: 0 6px 6px 0;
-}
-
-.rounds button[aria-pressed="true"] {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--panel);
+.well.rounds > button {
+  height: 26px;
+  font-size: var(--t-small);
 }
 
 .status {
@@ -326,9 +321,9 @@ body {
   justify-content: space-between;
   gap: 8px;
   margin: 0;
-  padding: 8px 16px;
-  color: var(--ink-soft);
+  padding: 8px 18px;
   border-bottom: 1px solid var(--rule);
+  color: var(--ink-soft);
 }
 
 .status.is-error {
@@ -339,7 +334,7 @@ body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 16px 16px;
+  padding: 4px 18px 18px;
 }
 
 .empty {
@@ -349,77 +344,181 @@ body {
 
 .group > h2,
 .group > summary {
-  margin: 16px 0 2px;
-  font-size: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 16px 0 4px;
+  font-size: var(--t-small);
   font-weight: 600;
   color: var(--ink-soft);
 }
 
+.group .count {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .group > summary {
+  list-style: none;
   cursor: pointer;
+}
+
+.group > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* a small chevron: pointing right when closed, down when open */
+.group > summary::before {
+  content: "";
+  align-self: center;
+  width: 5px;
+  height: 5px;
+  margin: 0 2px 0 1px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.group[open] > summary::before {
+  transform: rotate(45deg);
 }
 
 .note {
+  --pin-color: var(--pin-open);
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 8px;
-  padding: 10px 0;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 0;
   border-top: 1px solid var(--rule);
 }
 
+.note[data-status="answered"] {
+  --pin-color: var(--pin-answered);
+}
+
+.note[data-status="done"],
+.note[data-status="wontfix"] {
+  --pin-color: var(--pin-done);
+}
+
 .group > h2 + .note,
-.group > summary + .note {
-  border-top: 0;
+.group > summary + .note,
+.note.is-selected,
+.note.is-selected + .note {
+  border-top-color: transparent;
 }
 
 .note.is-selected {
-  background: var(--hover);
-  margin: 0 -8px;
-  padding-left: 8px;
-  padding-right: 8px;
-  border-radius: 6px;
+  margin: 4px -10px;
+  padding: 12px 10px;
+  border-radius: var(--r-control);
+  background: var(--vellum-strong);
+  box-shadow: var(--shadow-key);
 }
 
 .note-pin {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   margin-top: 1px;
   padding: 0;
+  border: 0;
   border-radius: 50%;
-  border: 1px solid var(--pin-color);
-  font-size: 10px;
-  font-weight: 600;
-  color: #fff;
-  cursor: pointer;
   background: var(--pin-color);
+  color: #fff;
+  font-size: var(--t-small);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow:
+    0 0 0 2px rgb(255 255 255 / 0.6),
+    0 1px 2px rgb(20 26 32 / 0.25);
+  cursor: pointer;
 }
 
 .note[data-status="draft"] .note-pin {
   background: var(--paper);
   color: var(--pin-color);
+  box-shadow:
+    inset 0 0 0 1.5px var(--pin-color),
+    0 1px 2px rgb(20 26 32 / 0.15);
 }
-
-.note { --pin-color: var(--pin-open); }
-.note[data-status="answered"] { --pin-color: var(--pin-answered); }
-.note[data-status="done"],
-.note[data-status="wontfix"] { --pin-color: var(--pin-done); }
 
 .note-where {
   margin: 0;
-  font-size: 12px;
-  color: var(--ink-soft);
-}
-
-.note-where .word {
   font-weight: 600;
 }
 
+.note-where .word {
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
 .note[data-status="answered"] .note-where .word {
-  color: var(--pin-answered);
+  color: var(--accent);
+}
+
+.note-loc {
+  margin: 1px 0 0;
+  font-size: var(--t-small);
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-hint {
+  margin: 6px 0 0;
+  font-size: var(--t-small);
+  color: var(--ink-soft);
+}
+
+/* A close-up is a scrap of the drawing: paper, square, lying on the vellum. */
+.note-thumb-btn {
+  --pin-color: inherit;
+  display: block;
+  width: 100%;
+  margin: 8px 0 6px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow: var(--shadow-paper);
+  cursor: zoom-in;
+}
+
+.note-thumb-btn:hover {
+  outline: 1px solid var(--rule-strong);
+}
+
+.note-thumb {
+  display: block;
+  width: 100%;
+  max-height: 140px;
+  pointer-events: none;
+}
+
+.thumb-area {
+  fill: color-mix(in srgb, var(--pin-color) 10%, transparent);
+  stroke: var(--pin-color);
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.thumb-spot {
+  fill: var(--pin-color);
+}
+
+.thumb-holder {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
 
 .note-text {
-  margin: 2px 0 0;
+  margin: 8px 0 0;
+  font-size: var(--t-read);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -428,20 +527,28 @@ body {
   display: block;
   width: 100%;
   min-height: 64px;
-  margin-top: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--rule);
-  border-radius: 5px;
-  background: var(--control);
-  resize: vertical;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--field);
+  box-shadow:
+    inset 0 0 0 1px var(--rule-strong),
+    inset 0 1px 2px rgb(20 26 32 / 0.06);
+  font-size: var(--t-read);
   line-height: 1.4;
+  resize: vertical;
+}
+
+.note textarea::placeholder {
+  color: var(--ink-faint);
 }
 
 .note-images {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .note-images:empty {
@@ -453,69 +560,47 @@ body {
   width: 64px;
   height: 64px;
   object-fit: cover;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
   background: var(--paper);
+  box-shadow: var(--shadow-paper);
 }
 
 .thread {
   list-style: none;
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   padding: 0;
 }
 
 .thread li {
-  margin-top: 6px;
+  margin-top: 8px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .thread li.by-claude {
-  margin-left: 4px;
-  padding-left: 8px;
-  border-left: 2px solid var(--rule);
+  padding-left: 12px;
+  border-left: 2px solid var(--accent);
 }
 
 .thread .who {
   display: block;
-  font-size: 12px;
+  font-size: var(--t-small);
   color: var(--ink-soft);
 }
 
 .note-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .note-actions:empty {
   display: none;
 }
 
-.note-actions button,
-button.quiet,
-a.button {
-  padding: 3px 9px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 5px;
-  background: var(--control);
-  color: var(--ink);
-  font-size: 12px;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.note-actions button:hover,
-button.quiet:hover,
-a.button:hover {
-  border-color: var(--ink-soft);
-}
-
 .send {
-  padding: 10px 16px 12px;
+  padding: 14px 18px 16px;
   border-top: 1px solid var(--rule);
-  background: var(--panel);
 }
 
 .sent-line {
@@ -523,50 +608,133 @@ a.button:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   color: var(--ink-soft);
 }
 
-button.primary {
+#send {
   width: 100%;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
-  font-weight: 600;
-  cursor: pointer;
 }
 
-a.button.report-link {
-  display: block;
-  margin-top: 8px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  text-align: center;
-}
-
-button.primary:disabled {
+#send:disabled {
   background: var(--hover);
   color: var(--ink-soft);
   cursor: default;
 }
 
+.btn.report-link {
+  display: flex;
+  width: 100%;
+  height: 36px;
+  margin-top: 8px;
+  font-size: var(--t-ui);
+}
+
+/* ---- settings: a sheet of vellum that opens from the name ---- */
+
+.settings {
+  position: fixed;
+  z-index: 10;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 18px 18px 16px;
+  background-color: var(--vellum-strong);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: var(--t-head);
+}
+
+.setting {
+  margin-top: 18px;
+}
+
+.setting h3 {
+  margin: 0 0 8px;
+  font-size: var(--t-ui);
+  font-weight: 600;
+}
+
+.setting .well > button {
+  flex: 1 1 auto;
+}
+
+.tints {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tints button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tints button:hover {
+  background: var(--hover);
+}
+
+.tints button[aria-checked="true"] {
+  background: var(--key);
+  font-weight: 600;
+  box-shadow: var(--shadow-key);
+}
+
+/* A colour chip wears its own preset: the mat, with the accent as a dot. */
+.swatch {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--mat);
+  box-shadow: inset 0 0 0 1px rgb(20 26 32 / 0.14);
+}
+
+.swatch::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--accent-paper);
+}
+
+.settings-note {
+  margin: 16px 0 0;
+  font-size: var(--t-small);
+  color: var(--ink-soft);
+}
+
 /* ---- annotations on the sheet (sizes are set in sheet mm by app.js) ---- */
 
 .review-pin {
-  cursor: pointer;
   --pin-color: var(--pin-open);
+  cursor: pointer;
 }
 
-.review-pin[data-status="answered"] { --pin-color: var(--pin-answered); }
+.review-pin[data-status="answered"] {
+  --pin-color: var(--pin-answered);
+}
+
 .review-pin[data-status="done"],
-.review-pin[data-status="wontfix"] { --pin-color: var(--pin-done); }
+.review-pin[data-status="wontfix"] {
+  --pin-color: var(--pin-done);
+}
 
 /* The captured area, tinted so it's clear what has been annotated. */
 .review-pin .area {
-  fill: color-mix(in srgb, var(--pin-color) 14%, transparent);
+  fill: color-mix(in srgb, var(--pin-color) 13%, transparent);
   stroke: var(--pin-color);
 }
 
@@ -578,14 +746,10 @@ button.primary:disabled {
 
 .review-pin.is-hot .area,
 .review-pin:hover .area {
-  fill: color-mix(in srgb, var(--pin-color) 26%, transparent);
+  fill: color-mix(in srgb, var(--pin-color) 24%, transparent);
 }
 
-.review-pin .spot {
-  fill: var(--pin-color);
-  stroke: #fff;
-}
-
+.review-pin .spot,
 .review-pin .head {
   fill: var(--pin-color);
   stroke: #fff;
@@ -617,8 +781,14 @@ button.primary:disabled {
 }
 
 .review-hover {
-  fill: color-mix(in srgb, var(--mark) 6%, transparent);
-  stroke: var(--mark);
+  fill: color-mix(in srgb, var(--accent-paper) 6%, transparent);
+  stroke: var(--accent-paper);
+  pointer-events: none;
+}
+
+.review-drag {
+  fill: color-mix(in srgb, var(--accent-paper) 10%, transparent);
+  stroke: var(--accent-paper);
   pointer-events: none;
 }
 
@@ -643,57 +813,71 @@ button.primary:disabled {
 
 @keyframes note-wash {
   from {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .review-pin.is-new .head,
+  .review-pin.is-new .area,
   .note.is-new {
     animation: none;
   }
 }
 
-.review-drag {
-  fill: color-mix(in srgb, var(--mark) 10%, transparent);
-  stroke: var(--mark);
-  pointer-events: none;
-}
-
-/* ---- small screens: panel under the mat ---- */
+/* ---- small screens: the toolbar on top, the drawing, then the notes ---- */
 
 @media (max-width: 799px) {
   body {
-    display: block;
     height: auto;
+    overflow: auto;
   }
 
-  .table {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 60vh auto;
+  .bar {
+    position: sticky;
+    top: 8px;
+    margin: 8px;
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .tool-word {
     display: none;
   }
 
-  .tool.has-word {
-    padding: 0 8px;
+  .table {
+    position: static;
+    display: grid;
+    grid-template-rows: 60vh auto;
   }
 
-  .bar-design {
-    margin-left: 0;
+  .mat {
+    position: relative;
   }
 
   .mat-scroll {
     padding: 16px;
+    scrollbar-width: thin;
   }
 
-  .notes,
-  .send,
-  .status {
-    padding-left: 16px;
-    padding-right: 16px;
+  .mat-message {
+    top: 16px;
+    left: 50%;
+    max-width: calc(100% - 32px);
+  }
+
+  .panel {
+    position: static;
+    width: auto;
+    margin: 0 8px 8px;
+    overflow: visible;
   }
 
   .notes {
@@ -703,76 +887,9 @@ button.primary:disabled {
   .send {
     position: sticky;
     bottom: 0;
+    border-radius: 0 0 var(--r-panel) var(--r-panel);
+    background: var(--vellum-strong);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
   }
-}
-
-/* ---- note location and close-up ---- */
-
-.thumb-holder {
-  position: absolute;
-  width: 0;
-  height: 0;
-  overflow: hidden;
-}
-
-.note-loc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-.note-thumb-btn {
-  display: block;
-  width: 100%;
-  margin: 6px 0 2px;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 5px;
-  overflow: hidden;
-  background: var(--paper);
-  cursor: zoom-in;
-}
-
-.note-thumb-btn:hover {
-  border-color: var(--ink-soft);
-}
-
-.note-thumb {
-  display: block;
-  width: 100%;
-  max-height: 140px;
-  pointer-events: none;
-}
-
-.note-thumb-btn {
-  --pin-color: inherit;
-}
-
-.thumb-area {
-  fill: color-mix(in srgb, var(--pin-color) 10%, transparent);
-  stroke: var(--pin-color);
-  stroke-width: 1.5px;
-  stroke-dasharray: 5 3;
-  vector-effect: non-scaling-stroke;
-}
-
-.thumb-spot {
-  fill: var(--pin-color);
-}
-
-/* Clear view toggle: an open eye, or a struck-out one while annotations are hidden. */
-#toolMarks .eye-shut,
-#toolMarks[aria-pressed="true"] .eye-open {
-  display: none;
-}
-
-#toolMarks[aria-pressed="true"] .eye-shut {
-  display: block;
-}
-
-.note-hint {
-  margin: 4px 0 0;
-  font-size: 11px;
-  color: var(--ink-soft);
 }

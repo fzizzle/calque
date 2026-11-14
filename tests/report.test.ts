@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runReportCli } from "../src/cli/report";
 import type { FeedbackFile } from "../src/feedback";
-import { buildReport, renderReport, ReportError, viewMatrices } from "../src/report";
+import { buildReport, readLook, renderReport, ReportError, viewMatrices } from "../src/report";
 
 const SKETCH =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" width="420mm" height="297mm"><rect width="420" height="297" fill="#fff"/>' +
@@ -78,13 +78,16 @@ describe("renderReport", () => {
     expect(html).toContain('id="note-2"');
     expect(html).toContain("Leaf outline, front view");
     expect(html).toContain("Area on the back view");
-    expect(html).toContain("2 notes (1 not sent, 1 answered)");
+    // the title block: how many notes and how they stand
+    expect(html).toContain("<span>Notes</span><b>2</b>");
+    expect(html).toContain("<span>Not sent</span><b>1</b>");
+    expect(html).toContain("<span>Answered</span><b>1</b>");
   });
 
   it("leaves out blank notes and says how many", () => {
     const html = render();
     expect(html).not.toContain('id="note-3"');
-    expect(html).toContain("1 blank note left out");
+    expect(html).toContain("<span>Left out</span><b>1 blank note</b>");
   });
 
   it("places marks from garment mm on the current sketch, not from the recorded sheet position", () => {
@@ -117,6 +120,14 @@ describe("renderReport", () => {
     expect(html).toContain('cx="7" cy="8"');
   });
 
+  it("embeds its typeface, and wears the settings it is given", () => {
+    const plain = render();
+    expect(plain).toContain("data:font/woff2;base64,");
+    expect(plain).toMatch(/<html lang="en">/);
+    const html = render({ look: { theme: "dark", tint: "green", size: "large" } });
+    expect(html).toContain('<html lang="en" data-theme="dark" data-tint="green" data-size="large">');
+  });
+
   it("says so when there is nothing to report", () => {
     expect(render({ feedback: { version: 2, rounds: [], notes: [] } })).toContain("No notes to report.");
   });
@@ -124,6 +135,14 @@ describe("renderReport", () => {
   it("refuses a sketch that isn't an SVG with a viewBox", () => {
     expect(() => render({ sketchSvg: "nope" })).toThrow(ReportError);
     expect(() => render({ sketchSvg: "<svg></svg>" })).toThrow(ReportError);
+  });
+});
+
+describe("readLook", () => {
+  it("takes the settings it knows and ignores the rest", () => {
+    expect(readLook(new URLSearchParams("theme=dark&colour=lilac&size=large"))).toEqual({ theme: "dark", tint: "lilac", size: "large" });
+    expect(readLook(new URLSearchParams("theme=pink&colour=red&size=huge"))).toEqual({});
+    expect(readLook(new URLSearchParams(""))).toEqual({});
   });
 });
 
@@ -171,6 +190,14 @@ describe("buildReport and the report command", () => {
     const file = join(root, "x", "r1.html");
     expect(runReportCli(["polo", "--round", "1", "--out", file], c.io, dirs(), () => NOW)).toBe(0);
     expect(readFileSync(file, "utf8")).toContain("Round 1");
+  });
+
+  it("sets the colour with --colour", () => {
+    const c = io();
+    const file = join(root, "x", "green.html");
+    expect(runReportCli(["polo", "--colour", "green", "--out", file], c.io, dirs(), () => NOW)).toBe(0);
+    expect(readFileSync(file, "utf8")).toContain('data-tint="green"');
+    expect(runReportCli(["polo", "--colour", "pink"], c.io, dirs())).toBe(2);
   });
 
   it("rejects an unknown style, a bad round and options without a style", () => {

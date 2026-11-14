@@ -15,7 +15,7 @@ import {
   type FeedbackFile,
   type Note,
 } from "./feedback";
-import { buildReport, ReportError } from "./report";
+import { buildReport, readLook, ReportError } from "./report";
 import {
   CorruptFeedbackError,
   drawingOf,
@@ -36,7 +36,8 @@ import {
 
 /** Local review page: serves the page files and a JSON API over each design's feedback.json. */
 
-const PAGE_FILES = new Set(["index.html", "app.js", "geometry.js", "styles.css"]);
+const PAGE_FILES = new Set(["index.html", "app.js", "geometry.js", "settings.js", "styles.css", "theme.css"]);
+const FONT_FILES = new Set(["archivo-latin.woff2", "archivo-latin-ext.woff2"]);
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -45,6 +46,7 @@ const MIME: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
+  ".woff2": "font/woff2",
 };
 const MAX_JSON = 1024 * 1024;
 const MAX_IMAGE = 10 * 1024 * 1024;
@@ -189,6 +191,10 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
       if (!PAGE_FILES.has(name)) throw new HttpError(404, "Not found.");
       return sendFile(res, join(opts.pageDir, name));
     }
+    if (method === "GET" && seg.length === 3 && seg[0] === "page" && seg[1] === "fonts") {
+      if (!FONT_FILES.has(seg[2])) throw new HttpError(404, "Not found.");
+      return sendFile(res, join(opts.pageDir, "fonts", seg[2]));
+    }
 
     if (seg[0] !== "api" || seg[1] !== "styles") throw new HttpError(404, "Not found.");
     if (seg.length === 2 && method === "GET") return send(res, 200, listStyles(opts.stylesDir));
@@ -283,7 +289,9 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
     }
     if (method === "GET" && rest.length === 1 && rest[0] === "report") {
       const round = roundParam(url);
-      const html = buildReport(dir, seg[2], { round, now: now(), backHref: `/?design=${encodeURIComponent(seg[2])}` });
+      // The page passes its settings along, so the report looks the same; unknown values are ignored.
+      const look = readLook(url.searchParams);
+      const html = buildReport(dir, seg[2], { round, now: now(), backHref: `/?design=${encodeURIComponent(seg[2])}`, look });
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(html);
       return;

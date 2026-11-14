@@ -1,0 +1,274 @@
+/*
+ * calque's look, shared by the review page and the report.
+ *
+ * The idea: a drawing on a cutting mat, with sheets of vellum (tracing paper) floating over it.
+ * Three layers, each with its own depth: the mat, the paper on it, the vellum above.
+ *
+ * Settings live on <html> and only ever change these attributes:
+ *   data-theme  light | dark          (left out: match the system)
+ *   data-tint   lilac-green | lilac | green | none
+ *   data-size   large                 (left out: standard)
+ *
+ * Every colour that differs between light and dark is one light-dark() pair, so "match the
+ * system" needs no script.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Type: one family, two styles. Text at normal width, headings a little wider. Weights 400 and
+     600 only. Five sizes: small, interface, reading, heading, and the report's title. Named
+     explicitly: on the owner's machine the generic sans-serif is a monospace face. */
+  --font: "Archivo", Helvetica, Arial;
+  --head-width: 112%;
+  --head-track: -0.02em;
+  --t-small: 12px;
+  --t-ui: 13px;
+  --t-read: 15px;
+  --t-head: 20px;
+  --t-title: 56px;
+
+  /* Corners: paper is square; floating vellum 16; controls 8; a key inside a group 5 (8 less the
+     group's 3 px inset, so the two curves run parallel). Dots and pins are round. */
+  --r-panel: 16px;
+  --r-control: 8px;
+  --r-key: 5px;
+
+  --paper: #ffffff;
+  --ink: light-dark(#1c2024, #e6e8e9);
+  --ink-soft: light-dark(#5d646b, #a0a7ad);
+  --ink-faint: light-dark(#8a9096, #737a80);
+  --rule: light-dark(rgb(28 34 40 / 0.11), rgb(255 255 255 / 0.09));
+  --rule-strong: light-dark(rgb(28 34 40 / 0.2), rgb(255 255 255 / 0.18));
+  --hover: light-dark(rgb(28 34 40 / 0.05), rgb(255 255 255 / 0.06));
+  --danger: light-dark(#a8402f, #e08a7a);
+
+  /* vellum, and what sits in it */
+  --vellum: light-dark(rgb(240 242 243 / 0.58), rgb(34 38 42 / 0.87));
+  --vellum-strong: light-dark(rgb(250 251 251 / 0.86), rgb(46 50 55 / 0.9));
+  --well: light-dark(rgb(28 34 40 / 0.055), rgb(0 0 0 / 0.22));
+  --key: light-dark(#ffffff, #3a3f45);
+  --field: light-dark(#ffffff, rgb(0 0 0 / 0.22));
+
+  /* depth: paper lies on the mat, vellum floats above, a key is raised a little */
+  --shadow-paper:
+    0 0 0 1px rgb(20 26 32 / 0.06),
+    0 1px 2px rgb(20 26 32 / 0.07),
+    0 6px 16px -6px light-dark(rgb(20 26 32 / 0.16), rgb(0 0 0 / 0.5));
+  --shadow-float:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.09)),
+    0 0 0 1px light-dark(rgb(20 26 32 / 0.07), rgb(0 0 0 / 0.4)),
+    0 2px 4px light-dark(rgb(20 26 32 / 0.04), rgb(0 0 0 / 0.2)),
+    0 14px 30px -10px light-dark(rgb(20 26 32 / 0.2), rgb(0 0 0 / 0.5)),
+    0 36px 70px -28px light-dark(rgb(20 26 32 / 0.28), rgb(0 0 0 / 0.6));
+  --shadow-key:
+    0 0 0 1px light-dark(rgb(20 26 32 / 0.08), rgb(0 0 0 / 0.35)),
+    0 1px 2px light-dark(rgb(20 26 32 / 0.1), rgb(0 0 0 / 0.3)),
+    0 3px 8px -3px light-dark(rgb(20 26 32 / 0.14), rgb(0 0 0 / 0.3));
+
+  /* Marks on the drawing. The sheet is white paper in both themes, so these don't change with it. */
+  --pin-open: #4a4f54; /* draft and sent: waiting on the agent */
+  --pin-answered: var(--accent-paper); /* a reply came: your turn */
+  --pin-done: #9aa0a5;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-size="large"] {
+  --t-small: 13px;
+  --t-ui: 14px;
+  --t-read: 16px;
+  --t-head: 22px;
+}
+
+/*
+ * Colour presets. Each sets the same five things and everything else is mixed from them:
+ *   --mat, --mat-line   the cutting mat
+ *   --accent            highlights in the interface
+ *   --accent-paper      highlights on white paper: pins, the report (the same in both themes)
+ *   --on-accent         text on a filled accent
+ * The selectors match any element, so a colour chip in settings can wear its own preset.
+ */
+:root,
+[data-tint="lilac-green"] {
+  --mat: light-dark(#d0dcd3, #17201a);
+  --mat-line: light-dark(rgb(28 92 58 / 0.1), rgb(160 230 190 / 0.05));
+  --accent: light-dark(#7559ad, #b9a6e6);
+  --accent-paper: #7559ad;
+  --on-accent: light-dark(#ffffff, #1d1530);
+}
+
+[data-tint="lilac"] {
+  --mat: light-dark(#dcd8e3, #1f1c25);
+  --mat-line: light-dark(rgb(88 62 140 / 0.085), rgb(200 180 255 / 0.05));
+  --accent: light-dark(#7559ad, #b9a6e6);
+  --accent-paper: #7559ad;
+  --on-accent: light-dark(#ffffff, #1d1530);
+}
+
+[data-tint="green"] {
+  --mat: light-dark(#d0dcd3, #17201a);
+  --mat-line: light-dark(rgb(28 92 58 / 0.1), rgb(160 230 190 / 0.05));
+  --accent: light-dark(#2f7350, #8cc7a5);
+  --accent-paper: #2f7350;
+  --on-accent: light-dark(#ffffff, #0f2218);
+}
+
+[data-tint="none"] {
+  --mat: light-dark(#d8dad9, #1c1f21);
+  --mat-line: light-dark(rgb(28 34 40 / 0.06), rgb(255 255 255 / 0.035));
+  --accent: light-dark(#2b3036, #e6e8e9);
+  --accent-paper: #2b3036;
+  --on-accent: light-dark(#ffffff, #1c2024);
+  --pin-open: #868d93; /* lighter, so an answered pin (graphite) still stands out */
+}
+
+/* ---- shared surfaces ---- */
+
+/* The mat: a 1 cm grid with a stronger line every 5 cm. */
+.mat-surface {
+  background-color: var(--mat);
+  background-image:
+    linear-gradient(var(--mat-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mat-line) 1px, transparent 1px),
+    linear-gradient(var(--mat-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mat-line) 1px, transparent 1px);
+  background-size:
+    190px 190px,
+    190px 190px,
+    38px 38px,
+    38px 38px;
+  background-position: -1px -1px;
+}
+
+/* Vellum: a frosted sheet with a faint paper grain. */
+.vellum {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--vellum);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-float);
+}
+
+.vellum::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.07;
+  pointer-events: none;
+}
+
+/* The heading style: the wordmark, the design name, the report's title and note headings. */
+.head-style {
+  font-weight: 600;
+  font-stretch: var(--head-width);
+  letter-spacing: var(--head-track);
+  line-height: 1.1;
+}
+
+/* The logo's dot takes the accent. */
+.brand-mark .dot {
+  fill: var(--accent-paper);
+}
+
+.brand-mark .ring {
+  stroke: var(--accent-paper);
+}
+
+/* Flat, matte buttons. One filled button per place, for the main action; the rest are outlined.
+   The raised key is kept for the chosen option in a group. */
+.btn-primary {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 var(--t-ui) / 1 var(--font);
+  cursor: pointer;
+}
+
+.btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 90%, var(--ink));
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  font: 400 var(--t-small) / 1 var(--font);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+/* A group of options: a recessed well, the chosen one a raised key. */
+.well {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-control);
+  background: var(--well);
+  box-shadow: inset 0 1px 2px light-dark(rgb(20 26 32 / 0.08), rgb(0 0 0 / 0.25));
+}
+
+.well > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-key);
+  background: transparent;
+  color: var(--ink-soft);
+  font: 400 var(--t-ui) / 1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.well > button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.well > button[aria-pressed="true"] {
+  background: var(--key);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-key);
+}
+
+.well > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

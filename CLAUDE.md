@@ -4,8 +4,14 @@ See the README for what calque is and how the code is laid out.
 
 ## Look and feel
 
-- A quiet, plain tool: neutral greys and one muted blue accent. Not a showpiece.
-- One typeface, Helvetica or Arial, named explicitly. Never rely on `system-ui` or `sans-serif`; on the owner's machine they resolve to a monospace face.
+The idea: a drawing on a cutting mat, with sheets of vellum (tracing paper, a *calque*) floating over it. Tokens, colour presets and shared surfaces live in `src/page/theme.css`, which the page and the report both use. Change the look there, not by adding one-off values.
+
+- Three layers, each with its own depth: the mat (lowest), the paper on it (tight shadow), the vellum above (frosted, soft wide shadow). The toolbar, the notes panel and the settings sheet are vellum; the drawing, close-ups and the report are paper.
+- One typeface, Archivo, bundled in `src/page/fonts` and named explicitly. Never rely on `system-ui` or `sans-serif`; on the owner's machine they resolve to a monospace face. Two styles only: text at normal width, and the heading style (`.head-style`, a little wider) for the wordmark, the design name, the report title and note headings. Weights 400 and 600. Sizes come from the five tokens (`--t-small`, `--t-ui`, `--t-read`, `--t-head`, `--t-title`).
+- Three corner radii: `--r-panel` for vellum, `--r-control` for controls, `--r-key` for a key inside a group. Paper is square. Dots and pins are round.
+- Buttons are flat and matte: one filled button per place for the main action, the rest outlined. No gradients, glows or shine. The raised key is only for the chosen option in a group.
+- Colour comes from the preset the user picks in settings (lilac on green by default, lilac, green, or none). Each preset sets five values (`--mat`, `--mat-line`, `--accent`, `--accent-paper`, `--on-accent`); mix everything else from them. Light and dark are `light-dark()` pairs, so "match system" needs no script.
+- The work surface holds only what the work needs. Appearance settings live in the settings sheet behind the calque name (Ctrl+,), never on the toolbar or the panel.
 
 ## Check feedback
 
