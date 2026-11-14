@@ -1,0 +1,58 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { consoleIO, type CliIO } from "./io";
+import { buildReport, ReportError } from "../report";
+import { CorruptFeedbackError, listStyles, resolveStyle } from "../store";
+
+/**
+ * Write the review report for one style, or for every style that has notes.
+ *   calque report                              every style → out/calque/<style>.html
+ *   calque report <style> [--round N] [--out <file>]
+ */
+
+const USAGE = "Usage: calque report [<style> [--round <n>] [--out <file>]]";
+
+export function runReportCli(
+  args: string[],
+  io: CliIO = consoleIO,
+  dirs: { styles: string; out: string },
+  now: () => string = () => new Date().toISOString(),
+): number {
+  let style: string | undefined;
+  let round: number | undefined;
+  let out: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--round") round = Number(args[++i]);
+    else if (a === "--out") out = args[++i];
+    else if (!a.startsWith("--") && style === undefined) style = a;
+    else {
+      io.error(USAGE);
+      return 2;
+    }
+  }
+  if ((round !== undefined && !(Number.isInteger(round) && round > 0)) || (args.includes("--out") && !out) || (!style && (round !== undefined || out))) {
+    io.error(USAGE);
+    return 2;
+  }
+  const all = listStyles(dirs.styles);
+  if (style && !all.includes(style)) {
+    io.error(`No style ${style}. Styles: ${all.join(", ")}`);
+    return 2;
+  }
+  let failed = false;
+  for (const s of style ? [style] : all) {
+    try {
+      const html = buildReport(resolveStyle(dirs.styles, s)!, s, { round, now: now() });
+      const path = out ? resolve(out) : join(dirs.out, `${s}${round ? `-round-${round}` : ""}.html`);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, html);
+      io.log(`${s}: ${path}`);
+    } catch (e) {
+      if (!(e instanceof ReportError || e instanceof CorruptFeedbackError)) throw e;
+      io.error(`${s}: ${e.message}`);
+      failed = true;
+    }
+  }
+  return failed ? 1 : 0;
+}

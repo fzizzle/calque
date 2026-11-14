@@ -1,0 +1,157 @@
+import { z } from "zod";
+
+/**
+ * Review notes on a style's sketch: what the user pinned, what Claude replied, and where each note
+ * is in its round trip. Every function here is pure; reading and writing the file is store.ts.
+ */
+
+const VecSchema = z.tuple([z.number(), z.number()]);
+const RectSchema = z
+  .tuple([z.number(), z.number(), z.number(), z.number()])
+  .refine(([x1, y1, x2, y2]) => x1 <= x2 && y1 <= y2, "rect corners must be ordered x1<=x2, y1<=y2");
+const ViewSchema = z.enum(["front", "back"]);
+
+const TargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("point"), view: ViewSchema, parts: z.array(z.string()), at: VecSchema, sheetAt: VecSchema }),
+  z.object({ kind: z.literal("box"), view: ViewSchema, parts: z.array(z.string()), box: RectSchema, sheetBox: RectSchema }),
+]);
+
+const StatusSchema = z.enum(["draft", "sent", "answered", "done", "wontfix"]);
+
+const ThreadEntrySchema = z.object({
+  by: z.enum(["user", "claude"]),
+  at: z.string(),
+  text: z.string(),
+  commit: z.string().optional(),
+});
+
+const NoteSchema = z.object({
+  id: z.string().regex(/^n\d+$/),
+  round: z.number().int().positive().nullable(),
+  status: StatusSchema,
+  target: TargetSchema,
+  text: z.string(),
+  images: z.array(z.string()),
+  thread: z.array(ThreadEntrySchema),
+});
+
+const RoundSchema = z.object({ n: z.number().int().positive(), sentAt: z.string(), sketchSnapshot: z.string() });
+
+export const feedbackSchema = z.object({
+  version: z.literal(1),
+  rounds: z.array(RoundSchema),
+  notes: z.array(NoteSchema),
+});
+
+export type Vec = [number, number];
+export type Rect = [number, number, number, number];
+export type ViewId = z.infer<typeof ViewSchema>;
+export type Target = z.infer<typeof TargetSchema>;
+export type Status = z.infer<typeof StatusSchema>;
+export type ThreadEntry = z.infer<typeof ThreadEntrySchema>;
+export type Note = z.infer<typeof NoteSchema>;
+export type Round = z.infer<typeof RoundSchema>;
+export type FeedbackFile = z.infer<typeof feedbackSchema>;
+export { TargetSchema };
+
+export class FeedbackError extends Error {
+  constructor(
+    public code: "not-found" | "wrong-status" | "empty" | "invalid",
+    message: string,
+  ) {
+    super(message);
+    this.name = "FeedbackError";
+  }
+}
+
+export function emptyFeedback(): FeedbackFile {
+  return { version: 1, rounds: [], notes: [] };
+}
+
+export function parseFeedback(json: unknown): FeedbackFile {
+  const r = feedbackSchema.safeParse(json);
+  if (!r.success) throw new FeedbackError("invalid", z.prettifyError(r.error));
+  return r.data;
+}
+
+function find(f: FeedbackFile, id: string): Note {
+  const n = f.notes.find((x) => x.id === id);
+  if (!n) throw new FeedbackError("not-found", `No note ${id}.`);
+  return n;
+}
+
+function need(n: Note, allowed: Status[], action: string): void {
+  if (!allowed.includes(n.status)) {
+    throw new FeedbackError("wrong-status", `Can't ${action} note ${n.id}: it is ${n.status}.`);
+  }
+}
+
+function withNote(f: FeedbackFile, id: string, fn: (n: Note) => Note): FeedbackFile {
+  return { ...f, notes: f.notes.map((n) => (n.id === id ? fn(n) : n)) };
+}
+
+export function addNote(f: FeedbackFile, n: { target: Target; text: string }): { file: FeedbackFile; note: Note } {
+  const max = f.notes.reduce((m, x) => Math.max(m, Number(x.id.slice(1))), 0);
+  const note: Note = { id: `n${max + 1}`, round: null, status: "draft", target: n.target, text: n.text, images: [], thread: [] };
+  return { file: { ...f, notes: [...f.notes, note] }, note };
+}
+
+export function editDraft(
+  f: FeedbackFile,
+  id: string,
+  patch: Partial<Pick<Note, "text" | "target" | "images">>,
+): FeedbackFile {
+  need(find(f, id), ["draft"], "edit");
+  const clean: Partial<Note> = {};
+  if (patch.text !== undefined) clean.text = patch.text;
+  if (patch.target !== undefined) clean.target = patch.target;
+  if (patch.images !== undefined) clean.images = patch.images;
+  return withNote(f, id, (n) => ({ ...n, ...clean }));
+}
+
+export function deleteDraft(f: FeedbackFile, id: string): FeedbackFile {
+  const n = find(f, id);
+  need(n, ["draft"], "delete");
+  if (n.thread.length) throw new FeedbackError("wrong-status", `Can't delete note ${id}: it has a conversation. Send it instead.`);
+  return { ...f, notes: f.notes.filter((n) => n.id !== id) };
+}
+
+export function sendDrafts(f: FeedbackFile, now: string): { file: FeedbackFile; round: Round } {
+  if (!f.notes.some((n) => n.status === "draft")) throw new FeedbackError("empty", "Nothing to send.");
+  const n = f.rounds.reduce((m, r) => Math.max(m, r.n), 0) + 1;
+  const round: Round = { n, sentAt: now, sketchSnapshot: `feedback/round-${n}.svg` };
+  const notes = f.notes.map((x) => (x.status === "draft" ? { ...x, status: "sent" as const, round: n } : x));
+  return { file: { ...f, rounds: [...f.rounds, round], notes }, round };
+}
+
+export function markDone(f: FeedbackFile, id: string): FeedbackFile {
+  need(find(f, id), ["answered", "wontfix"], "mark done");
+  return withNote(f, id, (n) => ({ ...n, status: "done" }));
+}
+
+export function reopen(f: FeedbackFile, id: string, text: string, now: string): FeedbackFile {
+  need(find(f, id), ["answered", "done", "wontfix"], "reopen");
+  if (!text.trim()) throw new FeedbackError("invalid", "Say what is still wrong to reopen a note.");
+  return withNote(f, id, (n) => ({
+    ...n,
+    status: "draft",
+    round: null,
+    thread: [...n.thread, { by: "user", at: now, text }],
+  }));
+}
+
+export function reply(
+  f: FeedbackFile,
+  id: string,
+  r: { text: string; commit?: string; wontfix?: boolean },
+  now: string,
+): FeedbackFile {
+  need(find(f, id), ["sent"], "reply to");
+  if (!r.text.trim()) throw new FeedbackError("invalid", "A reply needs text.");
+  const entry: ThreadEntry = { by: "claude", at: now, text: r.text, ...(r.commit ? { commit: r.commit } : {}) };
+  return withNote(f, id, (n) => ({ ...n, status: r.wontfix ? "wontfix" : "answered", thread: [...n.thread, entry] }));
+}
+
+export function pending(f: FeedbackFile): Note[] {
+  return f.notes.filter((n) => n.status === "sent");
+}

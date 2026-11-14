@@ -1,0 +1,24 @@
+{
+  "name": "calque",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "calque": "bin/calque.mjs" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.page.json",
+    "calque": "node bin/calque.mjs",
+    "review": "node bin/calque.mjs review",
+    "feedback": "node bin/calque.mjs feedback",
+    "report": "node bin/calque.mjs report"
+  },
+  "dependencies": {
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

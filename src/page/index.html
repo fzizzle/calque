@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>calque</title>
+    <link rel="stylesheet" href="/page/styles.css" />
+    <script type="module" src="/page/app.js"></script>
+  </head>
+  <body>
+    <main class="table">
+      <section class="mat" aria-label="Sketch">
+        <div class="mat-scroll" id="matScroll">
+          <div class="sheet" id="sheet"></div>
+        </div>
+        <p class="mat-message" id="matMessage" hidden></p>
+        <div class="toolbar" role="toolbar" aria-label="Navigation">
+          <button type="button" class="tool" id="toolPin" aria-pressed="true" title="Pin a note (P)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg>
+            <span class="sr">Pin</span>
+          </button>
+          <button type="button" class="tool" id="toolHand" aria-pressed="false" title="Pan (H, or hold Space)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15" /></svg>
+            <span class="sr">Pan</span>
+          </button>
+          <span class="tool-sep" aria-hidden="true"></span>
+          <button type="button" class="tool" id="toolMarks" aria-pressed="false" title="Clear view: hide annotations (A)">
+            <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12" /><circle cx="12" cy="12" r="3" /></svg>
+            <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.1A9.7 9.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.8 3.6M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+            <span class="sr">Clear view</span>
+          </button>
+          <span class="tool-sep" aria-hidden="true"></span>
+          <button type="button" class="tool" id="zoomOut" title="Zoom out (−)" aria-label="Zoom out">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
+          </button>
+          <button type="button" class="tool zoom-level" id="zoomFit" title="Fit to window (0)">Fit</button>
+          <button type="button" class="tool" id="zoomIn" title="Zoom in (+)" aria-label="Zoom in">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
+          </button>
+        </div>
+      </section>
+
+      <aside class="panel" aria-label="Notes">
+        <header class="panel-head">
+          <h1 class="style-name" id="styleName">&nbsp;</h1>
+          <select id="stylePick" aria-label="Style"></select>
+          <div class="rounds" id="rounds" role="group" aria-label="Sketch version"></div>
+        </header>
+        <p class="status" id="status" role="status" hidden></p>
+        <div class="notes" id="notes"></div>
+        <footer class="send">
+          <p class="sent-line" id="sentLine" hidden>
+            <span id="sentText"></span>
+            <button type="button" class="quiet" id="copyCheck">Copy</button>
+          </p>
+          <button type="button" class="primary" id="send" disabled>Nothing to send</button>
+          <a class="report-link" id="report" href="#" title="A printable page of these notes: the sheet, a close-up per note and the replies">Open report</a>
+        </footer>
+      </aside>
+    </main>
+  </body>
+</html>

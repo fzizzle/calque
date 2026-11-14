@@ -1,0 +1,1213 @@
+// @ts-check
+// Review page: shows a style's sketch, lets the user pin notes on it, and sends them to Claude.
+import {
+  apply,
+  intersects,
+  invert,
+  locationLabel,
+  normRect,
+  partLabel,
+  pickPart,
+  placeTarget,
+  clickRect,
+  noteRect,
+  shotRegion,
+} from "./geometry.js";
+
+/** @typedef {import("./geometry.js").Target} Target */
+/** @typedef {{ by: "user"|"claude", at: string, text: string, commit?: string }} ThreadEntry */
+/** @typedef {{ id: string, round: number|null, status: "draft"|"sent"|"answered"|"done"|"wontfix", target: Target, text: string, images: string[], thread: ThreadEntry[] }} Note */
+/** @typedef {{ n: number, sentAt: string, sketchSnapshot: string }} Round */
+/** @typedef {{ version: 1, rounds: Round[], notes: Note[] }} Feedback */
+
+const SVGNS = "http://www.w3.org/2000/svg";
+const PAD = 32;
+const ZOOM_MAX = 8;
+const DRAG_PX = 4;
+const PIN_R = 8; // px on screen
+const SHAFT = 16; // px on screen
+const SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
+const RING = [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6], [4, 4], [-4, 4], [4, -4], [-4, -4]];
+const WORD = { draft: "Draft", sent: "Sent", answered: "Answered", done: "Done", wontfix: "Won't fix" };
+const UNREACHABLE = "Can't reach the review server. Start it with npm run review.";
+const NO_RENDER = "This sketch didn't render, so there's nothing to pin. Fix the spec errors and run npm run sketch.";
+const EMPTY = "Click the drawing to pin a note. Drag to mark an area.";
+const STORE_KEY = "calque-style";
+const SHOT_PX = 12; // screenshot px per sheet mm
+const SHOT_MAX = 1200; // longest screenshot side, px
+const MARK = "#3b6ea8"; // the accent, for marks burnt into screenshots
+const THUMB_SRC = "review-thumb-src";
+
+/** @param {string} id */
+const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+const ui = {
+  scroll: byId("matScroll"),
+  sheet: byId("sheet"),
+  matMessage: byId("matMessage"),
+  styleName: byId("styleName"),
+  stylePick: /** @type {HTMLSelectElement} */ (byId("stylePick")),
+  rounds: byId("rounds"),
+  status: byId("status"),
+  notes: byId("notes"),
+  send: /** @type {HTMLButtonElement} */ (byId("send")),
+  sentLine: byId("sentLine"),
+  sentText: byId("sentText"),
+  copyCheck: /** @type {HTMLButtonElement} */ (byId("copyCheck")),
+  report: /** @type {HTMLAnchorElement} */ (byId("report")),
+  zoomIn: /** @type {HTMLButtonElement} */ (byId("zoomIn")),
+  zoomOut: /** @type {HTMLButtonElement} */ (byId("zoomOut")),
+  zoomFit: /** @type {HTMLButtonElement} */ (byId("zoomFit")),
+  toolPin: /** @type {HTMLButtonElement} */ (byId("toolPin")),
+  toolHand: /** @type {HTMLButtonElement} */ (byId("toolHand")),
+  toolMarks: /** @type {HTMLButtonElement} */ (byId("toolMarks")),
+};
+
+export const state = {
+  /** @type {string[]} */ styles: [],
+  style: "",
+  /** @type {Feedback} */ feedback: { version: 1, rounds: [], notes: [] },
+  /** @type {SVGSVGElement|null} */ svg: null,
+  pinnable: false,
+  zoom: 1,
+  /** The toolbar tool: pin notes, or pan the drawing. @type {"pin"|"hand"} */ tool: "pin",
+  /** Space is held: pan for now, whatever the tool. */ spaceHeld: false,
+  /** Clear view: annotations are hidden. */ hideMarks: false,
+  /** "now" or a round number. @type {"now"|number} */ mode: "now",
+  /** @type {string|null} */ selected: null,
+  /** The style's sketch or feedback failed to load; the poll retries. */ loadFailed: false,
+};
+
+// ---------- server ----------
+
+/**
+ * @param {string} path @param {RequestInit} [init]
+ * @param {{ keepStatus?: boolean }} [opts] keepStatus: a success doesn't clear the error line (polling)
+ */
+export async function api(path, init, opts = {}) {
+  let r;
+  try {
+    r = await fetch(`/api/styles${path}`, init);
+  } catch {
+    showStatus(UNREACHABLE, true);
+    throw new Error(UNREACHABLE);
+  }
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({ error: r.statusText }));
+    showStatus(body.error, true);
+    throw new Error(body.error);
+  }
+  if (ui.status.classList.contains("is-error") && (!opts.keepStatus || ui.status.textContent === UNREACHABLE)) showStatus("");
+  if (r.status === 204) return null;
+  return (r.headers.get("content-type") ?? "").includes("json") ? r.json() : r.text();
+}
+
+/** @param {string} method @param {unknown} [body] @returns {RequestInit} */
+const json = (method, body) => ({
+  method,
+  headers: { "content-type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+const stylePath = () => `/${encodeURIComponent(state.style)}`;
+
+/** @param {string} msg @param {boolean} [isError] */
+export function showStatus(msg, isError = false) {
+  ui.status.textContent = msg;
+  ui.status.hidden = !msg;
+  ui.status.classList.toggle("is-error", isError);
+}
+
+// ---------- sketch ----------
+
+/** @param {Element} el */
+const ctm = (el) => /** @type {DOMMatrix} */ (/** @type {SVGGraphicsElement} */ (el).getScreenCTM());
+
+/** @param {string} id */
+const viewEl = (id) => state.svg?.querySelector(`#${id}`) ?? null;
+
+/** Inline an SVG string as the sheet. @param {string} svgText */
+export function showSketch(svgText) {
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.importNode(doc.documentElement, true)));
+  svg.removeAttribute("width");
+  svg.removeAttribute("height");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Sketch of ${state.style}`);
+  ui.sheet.replaceChildren(svg);
+  state.svg = svg;
+  buildThumbSource(svg);
+  state.pinnable = state.mode === "now" && !!svg.querySelector("#front, #back");
+  ui.sheet.classList.toggle("is-locked", !state.pinnable);
+  if (state.mode === "now" && !svg.querySelector("#front, #back")) setMatMessage(NO_RENDER);
+  else if (state.mode !== "now") setMatMessage(`Round ${state.mode}, as sent. Switch to Now to add notes.`);
+  else setMatMessage("");
+  layout();
+}
+
+/**
+ * One hidden copy of the sheet that every note thumbnail shows through <use>, so a thumbnail costs
+ * a few elements rather than a whole copy of the drawing.
+ * @param {SVGSVGElement} svg
+ */
+function buildThumbSource(svg) {
+  let holder = document.getElementById("thumbHolder");
+  if (!holder) {
+    holder = /** @type {HTMLElement} */ (/** @type {unknown} */ (document.createElementNS(SVGNS, "svg")));
+    holder.id = "thumbHolder";
+    holder.setAttribute("aria-hidden", "true");
+    holder.setAttribute("class", "thumb-holder");
+    document.body.append(holder);
+  }
+  const g = svgEl("g", { id: THUMB_SRC });
+  for (const child of svg.childNodes) g.append(child.cloneNode(true));
+  g.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+  const defs = svgEl("defs", {});
+  defs.append(g);
+  holder.replaceChildren(defs);
+}
+
+/** @param {Note} n */
+function thumbEl(n) {
+  const [x, y, w, hgt] = shotRegion(n.target);
+  const svg = svgEl("svg", { class: "note-thumb", viewBox: `${x} ${y} ${w} ${hgt}`, role: "img" });
+  svg.style.aspectRatio = String(w / hgt);
+  svg.setAttribute("aria-label", `Close-up of note ${n.id.slice(1)}`);
+  svg.append(svgEl("use", { href: `#${THUMB_SRC}` }));
+  const t = n.target;
+  const [x1, y1, x2, y2] = noteRect(t);
+  svg.append(svgEl("rect", { class: "thumb-area", x: x1, y: y1, width: x2 - x1, height: y2 - y1 }));
+  if (t.kind === "point") svg.append(svgEl("circle", { class: "thumb-spot", cx: t.sheetAt[0], cy: t.sheetAt[1], r: hgt * 0.025 }));
+  const btn = button("", () => focusNote(n));
+  btn.className = "note-thumb-btn";
+  btn.title = "Zoom to this spot";
+  btn.append(svg);
+  return btn;
+}
+
+/**
+ * Render a note's area of the sheet to a PNG, with the area outlined and the clicked spot marked, so
+ * Claude sees what the user pointed at. Annotations are left out.
+ * @param {Target} target @returns {Promise<Blob|null>}
+ */
+async function shotPng(target) {
+  if (!state.svg) return null;
+  const [x, y, w, hgt] = shotRegion(target);
+  const scale = Math.min(SHOT_PX, SHOT_MAX / w, SHOT_MAX / hgt);
+  const pw = Math.round(w * scale);
+  const ph = Math.round(hgt * scale);
+  const clone = /** @type {SVGSVGElement} */ (state.svg.cloneNode(true));
+  clone.querySelectorAll(".review-overlay, .review-drag, .review-hover").forEach((el) => el.remove());
+  clone.setAttribute("viewBox", `${x} ${y} ${w} ${hgt}`);
+  clone.setAttribute("width", String(pw));
+  clone.setAttribute("height", String(ph));
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = pw;
+    canvas.height = ph;
+    const c = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, pw, ph);
+    c.drawImage(img, 0, 0, pw, ph);
+    /** @param {number} sx @param {number} sy */
+    const px = (sx, sy) => [(sx - x) * scale, (sy - y) * scale];
+    const [x1, y1, x2, y2] = noteRect(target);
+    const [ax, ay] = px(x1, y1);
+    const [bx, by] = px(x2, y2);
+    c.strokeStyle = MARK;
+    c.lineWidth = 2;
+    c.setLineDash([8, 5]);
+    c.strokeRect(ax, ay, bx - ax, by - ay);
+    if (target.kind === "point") {
+      const [cx, cy] = px(target.sheetAt[0], target.sheetAt[1]);
+      c.setLineDash([]);
+      c.beginPath();
+      c.arc(cx, cy, 6, 0, 2 * Math.PI);
+      c.stroke();
+    }
+    return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Take the note's area screenshot and store it on the note, for Claude. @param {Note} n */
+async function saveAreaShot(n) {
+  const png = await shotPng(n.target);
+  if (!png) return;
+  /** @type {{ path: string }} */
+  const r = await api(`${stylePath()}/notes/${n.id}/area`, { method: "POST", headers: { "content-type": "image/png" }, body: png });
+  const local = findNote(n);
+  if (local && !local.images.includes(r.path)) replaceNote({ ...local, images: [r.path, ...local.images] });
+}
+
+/** Zoom in on a note and put it in the middle of the view. @param {Note} n */
+function focusNote(n) {
+  selectNote(n.id, "note");
+  if (!state.svg) return;
+  const t = n.target;
+  const [cx, cy] =
+    t.kind === "point" ? t.sheetAt : [(t.sheetBox[0] + t.sheetBox[2]) / 2, (t.sheetBox[1] + t.sheetBox[3]) / 2];
+  if (state.zoom < 3) setZoom(3);
+  const at = apply(ctm(state.svg), { x: cx, y: cy });
+  const view = ui.scroll.getBoundingClientRect();
+  ui.scroll.scrollLeft += at.x - (view.left + ui.scroll.clientWidth / 2);
+  ui.scroll.scrollTop += at.y - (view.top + ui.scroll.clientHeight / 2);
+  drawOverlay();
+}
+
+/** @param {string} msg */
+function setMatMessage(msg) {
+  ui.matMessage.textContent = msg;
+  ui.matMessage.hidden = !msg;
+}
+
+function fitWidth() {
+  const vb = state.svg?.viewBox.baseVal;
+  if (!vb || !vb.width) return 600;
+  const w = ui.scroll.clientWidth - 2 * PAD;
+  const h = ui.scroll.clientHeight - 2 * PAD;
+  return Math.max(240, Math.min(w, (h * vb.width) / vb.height));
+}
+
+/**
+ * Size the sheet for the current zoom, keeping the same spot of the sheet under a screen point
+ * (the middle of the view unless one is given).
+ * @param {{x:number,y:number}} [at] client px
+ */
+export function layout(at) {
+  const s = ui.scroll;
+  const view = s.getBoundingClientRect();
+  const p = at ?? { x: view.left + s.clientWidth / 2, y: view.top + s.clientHeight / 2 };
+  const before = ui.sheet.getBoundingClientRect();
+  const fx = before.width ? (p.x - before.left) / before.width : 0.5;
+  const fy = before.height ? (p.y - before.top) / before.height : 0.5;
+  ui.sheet.style.width = `${Math.round(fitWidth() * state.zoom)}px`;
+  const after = ui.sheet.getBoundingClientRect();
+  s.scrollLeft += after.left + fx * after.width - p.x;
+  s.scrollTop += after.top + fy * after.height - p.y;
+  ui.zoomOut.disabled = state.zoom <= 1;
+  ui.zoomIn.disabled = state.zoom >= ZOOM_MAX;
+  ui.zoomFit.textContent = state.zoom <= 1 ? "Fit" : `${Math.round(state.zoom * 100)}%`;
+  drawOverlay();
+}
+
+/** @param {number} z @param {{x:number,y:number}} [at] client px to zoom around */
+function setZoom(z, at) {
+  const next = Math.min(ZOOM_MAX, Math.max(1, z));
+  if (Math.abs(next - state.zoom) < 1e-3) return;
+  state.zoom = next;
+  layout(at);
+}
+
+/** Panning wins over pinning: the hand tool, or Space held. */
+const panning = () => state.tool === "hand" || state.spaceHeld;
+
+/** @param {"pin"|"hand"} tool */
+function setTool(tool) {
+  state.tool = tool;
+  ui.toolPin.setAttribute("aria-pressed", String(tool === "pin"));
+  ui.toolHand.setAttribute("aria-pressed", String(tool === "hand"));
+  updateCursor();
+}
+
+function updateCursor() {
+  ui.scroll.classList.toggle("is-panning", panning());
+  scheduleHover();
+}
+
+/** Clear view: hide or show every annotation on the drawing. @param {boolean} hide */
+function setHideMarks(hide) {
+  state.hideMarks = hide;
+  ui.toolMarks.setAttribute("aria-pressed", String(hide));
+  ui.toolMarks.title = hide ? "Show annotations (A)" : "Clear view: hide annotations (A)";
+  drawOverlay();
+}
+
+// ---------- hit testing ----------
+
+/** @param {Element} el */
+function isFillOnly(el) {
+  return (el.getAttribute("class") ?? "").endsWith("-fill") || getComputedStyle(el).stroke === "none";
+}
+
+/** @param {number} x @param {number} y */
+function stackAt(x, y) {
+  /** @type {import("./geometry.js").StackEntry[]} */
+  const out = [];
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (!SHAPES.has(el.tagName) || !state.svg?.contains(el) || el.closest(".review-overlay")) continue;
+    const view = el.closest("#front, #back");
+    /** @type {string[]} */
+    const classes = [];
+    for (let n = /** @type {Element|null} */ (el); n && n !== view; n = n.parentElement) {
+      classes.push(n.getAttribute("class") ?? "");
+    }
+    out.push({ classes, viewId: view ? /** @type {"front"|"back"} */ (view.id) : null, fillOnly: isFillOnly(el) });
+  }
+  return out;
+}
+
+/** The part under (or within a few px of) a screen point. @param {number} x @param {number} y */
+function partAt(x, y) {
+  return pickPart(RING.flatMap(([dx, dy]) => stackAt(x + dx, y + dy)));
+}
+
+/** The view containing a screen point, else the nearest one. @param {number} x @param {number} y */
+function viewNear(x, y) {
+  let best = /** @type {"front"|"back"|null} */ (null);
+  let bestD = Infinity;
+  for (const id of /** @type {const} */ (["front", "back"])) {
+    const el = viewEl(id);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    const dx = Math.max(r.left - x, 0, x - r.right);
+    const dy = Math.max(r.top - y, 0, y - r.bottom);
+    const d = Math.hypot(dx, dy);
+    if (d < bestD) [best, bestD] = [id, d];
+  }
+  return best;
+}
+
+/** @param {number} v */
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** @param {Element} el @param {number} x @param {number} y @returns {[number, number]} */
+function toLocal(el, x, y) {
+  const p = apply(invert(ctm(el)), { x, y });
+  return [r2(p.x), r2(p.y)];
+}
+
+/** @param {number} x @param {number} y @returns {Target|null} */
+function pointTarget(x, y) {
+  const hit = partAt(x, y);
+  if (!hit || !state.svg) return null;
+  const view = /** @type {Element} */ (viewEl(hit.view));
+  return { kind: "point", view: hit.view, parts: hit.parts, at: toLocal(view, x, y), sheetAt: toLocal(state.svg, x, y) };
+}
+
+/** @param {{x:number,y:number}} a @param {{x:number,y:number}} b @returns {Target|null} */
+function boxTarget(a, b) {
+  const id = viewNear(a.x, a.y);
+  if (!id || !state.svg) return null;
+  const view = /** @type {Element} */ (viewEl(id));
+  const screen = normRect(a, b);
+  /** @type {string[]} */
+  const parts = [];
+  for (const el of view.querySelectorAll([...SHAPES].join(","))) {
+    const r = el.getBoundingClientRect();
+    if (!intersects(screen, [r.left, r.top, r.right, r.bottom])) continue;
+    const c = (el.getAttribute("class") ?? "").trim().replace(/-fill$/, "");
+    if (c && !parts.includes(c)) parts.push(c);
+  }
+  const [lx1, ly1] = toLocal(view, a.x, a.y);
+  const [lx2, ly2] = toLocal(view, b.x, b.y);
+  const [sx1, sy1] = toLocal(state.svg, a.x, a.y);
+  const [sx2, sy2] = toLocal(state.svg, b.x, b.y);
+  return {
+    kind: "box",
+    view: id,
+    parts: parts.slice(0, 12),
+    box: normRect({ x: lx1, y: ly1 }, { x: lx2, y: ly2 }),
+    sheetBox: normRect({ x: sx1, y: sy1 }, { x: sx2, y: sy2 }),
+  };
+}
+
+// ---------- pins ----------
+
+/** @param {string} tag @param {Record<string, string|number>} attrs */
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+
+/** Where a note sits on the shown sheet (sheet mm), from garment mm through that sheet's own view transform. */
+function placeNote(/** @type {Note} */ n) {
+  if (!state.svg) return null;
+  const view = viewEl(n.target.view);
+  if (view) return placeTarget(n.target, ctm(view), ctm(state.svg));
+  // No view on this sheet: a round snapshot falls back to where the note was made; a live sheet
+  // that didn't render has nowhere to put it.
+  return state.mode === "now" ? null : placeTarget(n.target, null, null);
+}
+
+function visibleNotes() {
+  if (state.mode === "now") return state.feedback.notes;
+  return state.feedback.notes.filter((n) => n.round === state.mode);
+}
+
+/**
+ * Redraw every annotation: a tinted area (the part a click or drag captured) with its number badge
+ * on the top-right corner, and a dot at the clicked spot. Badge and line sizes are fixed in screen
+ * px, so they are divided by the zoom.
+ */
+export function drawOverlay() {
+  const svg = state.svg;
+  if (!svg) return;
+  svg.querySelector(".review-overlay")?.remove();
+  if (state.hideMarks) return;
+  const k = 1 / ctm(svg).a; // sheet mm per screen px
+  const g = svgEl("g", { class: "review-overlay" });
+  for (const n of visibleNotes()) {
+    const at = placeNote(n);
+    if (!at) continue;
+    const pin = svgEl("g", { class: "review-pin", "data-id": n.id, "data-status": n.status });
+    if (n.id === state.selected) pin.classList.add("is-hot");
+    const tip = at.tip ? /** @type {{x:number,y:number}} */ (at.tip) : null;
+    const [x1, y1, x2, y2] = tip ? clickRect(tip.x, tip.y) : /** @type {[number,number,number,number]} */ (at.rect);
+    pin.append(
+      svgEl("rect", {
+        class: "area",
+        x: x1,
+        y: y1,
+        width: x2 - x1,
+        height: y2 - y1,
+        rx: 4 * k,
+        "stroke-width": 1.5 * k,
+      }),
+    );
+    if (tip) pin.append(svgEl("circle", { class: "spot", cx: tip.x, cy: tip.y, r: 2.5 * k, "stroke-width": 1 * k }));
+    pin.append(svgEl("circle", { class: "head", cx: x2, cy: y1, r: PIN_R * k, "stroke-width": 1.5 * k }));
+    const num = svgEl("text", { class: "num", x: x2, y: y1, "font-size": 10 * k });
+    num.textContent = n.id.slice(1);
+    pin.append(num);
+    const title = svgEl("title", {});
+    title.textContent = `${n.id.slice(1)}. ${partLabel(n.target)}`;
+    pin.append(title);
+    g.append(pin);
+  }
+  svg.append(g);
+}
+
+/** @param {string|null} id */
+function hotPin(id) {
+  state.svg?.querySelectorAll(".review-pin").forEach((p) => p.classList.toggle("is-hot", p.getAttribute("data-id") === id));
+}
+
+// ---------- notes panel ----------
+
+const GROUPS = [
+  { title: "Waiting for you", has: (/** @type {Note} */ n) => n.status === "answered" },
+  { title: "Drafts", has: (/** @type {Note} */ n) => n.status === "draft" },
+  { title: "Sent", has: (/** @type {Note} */ n) => n.status === "sent" },
+  { title: "Done and won't fix", has: (/** @type {Note} */ n) => n.status === "done" || n.status === "wontfix", closed: true },
+];
+
+/** @type {Map<string, ReturnType<typeof setTimeout>>} */
+const saveTimers = new Map();
+/** @type {Set<Promise<unknown>>} writes to draft notes still on their way to the server */
+const inFlight = new Set();
+
+/**
+ * Remember a write until it settles. Send waits for these, so a text save, an area screenshot or an
+ * image upload can't arrive after its note has stopped being a draft and be refused.
+ * @template T @param {Promise<T>} p @returns {Promise<T>}
+ */
+function track(p) {
+  inFlight.add(p);
+  const forget = () => inFlight.delete(p);
+  p.then(forget, forget);
+  return p;
+}
+/** @type {Set<string>} note ids with an open reopen box */
+const reopening = new Set();
+/** @type {Map<string, string>} text typed into each open reopen box */
+const reopenText = new Map();
+
+/** @param {Note} n */
+function findNote(n) {
+  return state.feedback.notes.find((x) => x.id === n.id);
+}
+
+/** @param {Note} updated */
+function replaceNote(updated) {
+  state.feedback = { ...state.feedback, notes: state.feedback.notes.map((n) => (n.id === updated.id ? updated : n)) };
+}
+
+/** @param {string} tag @param {string} [cls] @param {string} [text] */
+function h(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+/** @param {string} label @param {() => void} onClick */
+function button(label, onClick) {
+  const b = /** @type {HTMLButtonElement} */ (h("button", undefined, label));
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/** @param {Note} n */
+function imagesEl(n) {
+  const box = h("div", "note-images");
+  for (const p of n.images) {
+    if (/-area\.png$/.test(p)) continue; // the close-up above shows it
+    const a = /** @type {HTMLAnchorElement} */ (h("a"));
+    a.href = `/api/styles${stylePath()}/files/${p}`;
+    a.target = "_blank";
+    a.rel = "noopener";
+    const img = /** @type {HTMLImageElement} */ (h("img"));
+    img.src = a.href;
+    img.alt = `Image attached to note ${n.id.slice(1)}`;
+    a.append(img);
+    box.append(a);
+  }
+  return box;
+}
+
+/** @param {Note} n */
+function threadEl(n) {
+  const ol = h("ol", "thread");
+  for (const e of n.thread) {
+    const li = h("li", e.by === "claude" ? "by-claude" : "by-user");
+    li.append(h("span", "who", e.by === "claude" ? (e.commit ? `Claude, in ${e.commit.slice(0, 7)}` : "Claude") : "You"));
+    li.append(document.createTextNode(e.text));
+    ol.append(li);
+  }
+  return ol;
+}
+
+/** @param {Note} n */
+function draftArea(n) {
+  const ta = /** @type {HTMLTextAreaElement} */ (h("textarea"));
+  ta.value = n.text;
+  ta.placeholder = "What's wrong here? Paste or drop an image to attach it.";
+  ta.enterKeyHint = "send";
+  ta.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault(); // Enter sends; Shift+Enter makes a new line
+    if (!ui.send.disabled) sendNotes().catch(() => {});
+  });
+  ta.setAttribute("aria-label", `Note ${n.id.slice(1)}`);
+  ta.dataset.id = n.id;
+  ta.addEventListener("input", () => {
+    const local = findNote(n);
+    if (local) replaceNote({ ...local, text: ta.value });
+    updateSend();
+    clearTimeout(saveTimers.get(n.id));
+    saveTimers.set(
+      n.id,
+      setTimeout(() => {
+        saveTimers.delete(n.id);
+        track(api(`${stylePath()}/notes/${n.id}`, json("PATCH", { text: ta.value }))).catch(() => {});
+      }, 400),
+    );
+  });
+  ta.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.some((f) => f.type.startsWith("image/"))) return;
+    e.preventDefault();
+    track(attachImages(n, files)).catch(() => {});
+  });
+  ta.addEventListener("dragover", (e) => e.preventDefault());
+  ta.addEventListener("drop", (e) => {
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (!files.length) return;
+    e.preventDefault();
+    track(attachImages(n, files)).catch(() => {});
+  });
+  return ta;
+}
+
+/** @param {Note} n */
+function actionsEl(n) {
+  const box = h("div", "note-actions");
+  if (n.status === "draft" && n.thread.length === 0) box.append(button("Delete", () => deleteNote(n)));
+  if (n.status === "answered" || n.status === "wontfix") box.append(button("Mark done", () => markDone(n)));
+  if (n.status !== "draft" && n.status !== "sent" && !reopening.has(n.id)) {
+    box.append(
+      button("Reopen", () => {
+        reopening.add(n.id);
+        renderNotes();
+        /** @type {HTMLTextAreaElement|null} */ (ui.notes.querySelector(`textarea[data-reopen="${n.id}"]`))?.focus();
+      }),
+    );
+  }
+  return box;
+}
+
+/** @param {Note} n */
+function reopenBox(n) {
+  const wrap = h("div");
+  const ta = /** @type {HTMLTextAreaElement} */ (h("textarea"));
+  ta.placeholder = "What's still wrong?";
+  ta.setAttribute("aria-label", `Reply to note ${n.id.slice(1)}`);
+  ta.dataset.reopen = n.id;
+  // The text lives in `reopenText`, not in this element: a re-render can swap the element out.
+  ta.value = reopenText.get(n.id) ?? "";
+  ta.addEventListener("input", () => reopenText.set(n.id, ta.value));
+  ta.enterKeyHint = "send";
+  ta.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    go.click();
+  });
+  const go = button("Reopen with reply", async () => {
+    const text = reopenText.get(n.id) ?? "";
+    if (!text.trim()) {
+      /** @type {HTMLTextAreaElement|null} */ (ui.notes.querySelector(`textarea[data-reopen="${n.id}"]`))?.focus();
+      return;
+    }
+    replaceNote(await api(`${stylePath()}/notes/${n.id}/reopen`, json("POST", { text })));
+    reopening.delete(n.id);
+    reopenText.delete(n.id);
+    renderNotes();
+    drawOverlay();
+  });
+  const cancel = button("Cancel", () => {
+    reopening.delete(n.id);
+    reopenText.delete(n.id);
+    renderNotes();
+  });
+  const actions = h("div", "note-actions");
+  actions.append(go, cancel);
+  wrap.append(ta, actions);
+  return wrap;
+}
+
+/** @param {Note} n */
+function noteEl(n) {
+  const el = h("article", "note");
+  el.dataset.id = n.id;
+  el.dataset.status = n.status;
+  if (n.id === state.selected) el.classList.add("is-selected");
+  const pin = button(n.id.slice(1), () => selectNote(n.id, "pin"));
+  pin.className = "note-pin";
+  pin.setAttribute("aria-label", `Show pin ${n.id.slice(1)} on the sketch`);
+  const body = h("div", "note-body");
+  const where = h("p", "note-where", `${partLabel(n.target)} `);
+  where.append(h("span", "word", WORD[n.status]));
+  body.append(where, h("p", "note-loc", locationLabel(n.target)), thumbEl(n));
+  if (n.status === "draft" && n.thread.length === 0) {
+    body.append(draftArea(n), h("p", "note-hint", "Enter to send · Shift+Enter for a new line"));
+  }
+  else if (n.text) body.append(h("p", "note-text", n.text));
+  body.append(imagesEl(n), threadEl(n));
+  if (n.status === "draft" && n.thread.length > 0) body.append(h("p", "note-where", "Goes out with your next Send."));
+  if (reopening.has(n.id)) body.append(reopenBox(n));
+  body.append(actionsEl(n));
+  el.append(pin, body);
+  el.addEventListener("mouseenter", () => hotPin(n.id));
+  el.addEventListener("mouseleave", () => hotPin(state.selected));
+  return el;
+}
+
+/** Rebuild the notes list. A textarea being typed in is kept as is (same element, same caret). */
+export function renderNotes() {
+  const active = /** @type {HTMLElement|null} */ (document.activeElement);
+  const keepId = active instanceof HTMLTextAreaElement ? active.dataset.id ?? null : null;
+  const keepReopen = active instanceof HTMLTextAreaElement ? active.dataset.reopen ?? null : null;
+  const kept = keepId || keepReopen ? active : null;
+
+  const notes = visibleNotes();
+  const frag = document.createDocumentFragment();
+  if (state.mode === "now" && notes.length === 0) frag.append(h("p", "empty", EMPTY));
+  if (state.mode !== "now" && notes.length === 0) frag.append(h("p", "empty", "No notes in this round."));
+  for (const g of GROUPS) {
+    const list = notes.filter(g.has).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+    if (!list.length) continue;
+    const group = h(g.closed ? "details" : "section", "group");
+    group.append(h(g.closed ? "summary" : "h2", undefined, `${g.title} (${list.length})`));
+    for (const n of list) group.append(noteEl(n));
+    frag.append(group);
+  }
+  ui.notes.replaceChildren(frag);
+
+  if (kept) {
+    const sel = keepId ? `textarea[data-id="${keepId}"]` : `textarea[data-reopen="${keepReopen}"]`;
+    const fresh = ui.notes.querySelector(sel);
+    if (fresh) fresh.replaceWith(kept);
+    /** @type {HTMLTextAreaElement} */ (kept).focus();
+  }
+  updateSend();
+}
+
+function updateSend() {
+  const drafts = state.feedback.notes.filter((n) => n.status === "draft");
+  const blank = drafts.find((n) => n.thread.length === 0 && !n.text.trim());
+  ui.send.disabled = drafts.length === 0 || !!blank;
+  ui.send.textContent =
+    drafts.length === 0
+      ? "Nothing to send"
+      : blank
+        ? `Note ${blank.id.slice(1)} has no text yet`
+        : `Send ${drafts.length} ${drafts.length === 1 ? "note" : "notes"}`;
+}
+
+/** @param {string} id @param {"pin"|"note"} from */
+function selectNote(id, from) {
+  state.selected = id;
+  ui.notes.querySelectorAll(".note").forEach((el) => el.classList.toggle("is-selected", el.getAttribute("data-id") === id));
+  hotPin(id);
+  if (from === "pin") {
+    const el = ui.notes.querySelector(`.note[data-id="${id}"]`);
+    if (el?.closest("details")) /** @type {HTMLDetailsElement} */ (el.closest("details")).open = true;
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+// ---------- actions ----------
+
+/** @param {Target} target */
+async function createNote(target) {
+  if (state.hideMarks) setHideMarks(false); // show the pin you just placed
+  /** @type {Note} */
+  const note = await api(`${stylePath()}/notes`, json("POST", { target, text: "" }));
+  state.feedback = { ...state.feedback, notes: [...state.feedback.notes, note] };
+  state.selected = note.id;
+  renderNotes();
+  drawOverlay();
+  const ta = /** @type {HTMLTextAreaElement|null} */ (ui.notes.querySelector(`textarea[data-id="${note.id}"]`));
+  ta?.focus();
+  ta?.scrollIntoView({ block: "nearest" });
+  track(saveAreaShot(note)).catch(() => showStatus("Couldn't save the area screenshot. The note itself is saved.", true));
+}
+
+/** @param {Note} n */
+async function deleteNote(n) {
+  clearTimeout(saveTimers.get(n.id));
+  await api(`${stylePath()}/notes/${n.id}`, { method: "DELETE" });
+  state.feedback = { ...state.feedback, notes: state.feedback.notes.filter((x) => x.id !== n.id) };
+  renderNotes();
+  drawOverlay();
+}
+
+/** @param {Note} n */
+async function markDone(n) {
+  replaceNote(await api(`${stylePath()}/notes/${n.id}/done`, json("POST")));
+  renderNotes();
+  drawOverlay();
+}
+
+async function flushSaves() {
+  const pendingSaves = [...saveTimers.keys()];
+  for (const id of pendingSaves) {
+    clearTimeout(saveTimers.get(id));
+    saveTimers.delete(id);
+    const n = state.feedback.notes.find((x) => x.id === id);
+    if (n) await api(`${stylePath()}/notes/${id}`, json("PATCH", { text: n.text }));
+  }
+}
+
+async function sendNotes() {
+  ui.send.disabled = true;
+  try {
+    await flushSaves();
+    await Promise.allSettled([...inFlight]);
+    /** @type {Round} */
+    const round = await api(`${stylePath()}/send`, json("POST"));
+    state.feedback = await api(`${stylePath()}/feedback`);
+    ui.sentText.textContent = `Sent round ${round.n}. Tell Claude: check feedback`;
+    ui.sentLine.hidden = false;
+    ui.copyCheck.textContent = "Copy";
+    renderAll();
+  } finally {
+    updateSend();
+  }
+}
+
+export function renderAll() {
+  renderRounds();
+  renderNotes();
+  drawOverlay();
+}
+
+/** Now / Round N toggle: a round shows the sketch as it was when that round was sent. */
+export function renderRounds() {
+  if (!state.feedback.rounds.length) return ui.rounds.replaceChildren();
+  /** @type {("now"|number)[]} */
+  const modes = ["now", ...state.feedback.rounds.map((r) => r.n)];
+  ui.rounds.replaceChildren(
+    ...modes.map((m) => {
+      const b = button(m === "now" ? "Now" : `Round ${m}`, () => setMode(m).catch(() => {}));
+      b.setAttribute("aria-pressed", String(state.mode === m));
+      return b;
+    }),
+  );
+}
+
+/** @param {"now"|number} mode */
+async function setMode(mode) {
+  if (mode === state.mode) return;
+  state.mode = mode;
+  reopening.clear();
+  reopenText.clear();
+  const path = mode === "now" ? `${stylePath()}/sketch.svg` : `${stylePath()}/files/feedback/round-${mode}.svg`;
+  showSketch(await api(path));
+  renderAll();
+}
+
+// ---------- live updates ----------
+
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** @type {{ style: string, sketch: number, feedback: number } | null} */
+let lastStamp = null;
+
+/** Swap in a new sketch, fading if motion is allowed. Pins are re-placed from garment mm. */
+async function refreshSketch() {
+  const svg = await api(`${stylePath()}/sketch.svg`);
+  if (state.mode !== "now") return;
+  if (!reducedMotion()) {
+    ui.sheet.classList.add("is-fading");
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  showSketch(svg);
+  drawOverlay();
+  ui.sheet.classList.remove("is-fading");
+}
+
+/** Take the file from disk, keeping any text the user is typing or hasn't saved yet. */
+async function refreshFeedback() {
+  /** @type {Feedback} */
+  const fresh = await api(`${stylePath()}/feedback`);
+  const before = new Map(state.feedback.notes.map((n) => [n.id, n]));
+  const active = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement.dataset.id : undefined;
+  const notes = fresh.notes.map((n) => {
+    const local = before.get(n.id);
+    const typing = n.status === "draft" && local?.status === "draft" && (saveTimers.has(n.id) || active === n.id);
+    return typing && local ? { ...n, text: local.text } : n;
+  });
+  const arrived = notes.filter((n) => n.status !== "draft" && n.status !== "sent" && before.get(n.id)?.status === "sent");
+  state.feedback = { ...fresh, notes };
+  renderAll();
+  if (!reducedMotion()) {
+    for (const n of arrived) {
+      state.svg?.querySelector(`.review-pin[data-id="${n.id}"]`)?.classList.add("is-new");
+      ui.notes.querySelector(`.note[data-id="${n.id}"]`)?.classList.add("is-new");
+    }
+  }
+}
+
+async function poll() {
+  try {
+    const style = state.style;
+    if (style && state.loadFailed) {
+      await loadStyle(); // retry until the style loads (e.g. its feedback.json has been fixed)
+    } else if (style) {
+      /** @type {{ sketch: number, feedback: number }} */
+      const s = await api(`${stylePath()}/stamp`, undefined, { keepStatus: true });
+      if (style === state.style) {
+        if (lastStamp?.style === style) {
+          if (s.sketch !== lastStamp.sketch && state.mode === "now") await refreshSketch();
+          if (s.feedback !== lastStamp.feedback) await refreshFeedback();
+        }
+        lastStamp = { style, ...s };
+      }
+    }
+  } catch {
+    // The status line already says what went wrong; keep polling.
+  }
+  setTimeout(poll, 2000);
+}
+
+// ---------- images ----------
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+/** @param {Note} n @param {File[]} files */
+async function attachImages(n, files) {
+  const images = files.filter((f) => f.type.startsWith("image/"));
+  if (!images.length) return;
+  for (const f of images) {
+    if (!IMAGE_TYPES.includes(f.type)) {
+      showStatus("Only PNG, JPEG or WebP images can be attached.", true);
+      continue;
+    }
+    /** @type {{ path: string }} */
+    const r = await api(`${stylePath()}/notes/${n.id}/images`, { method: "POST", headers: { "content-type": f.type }, body: f });
+    const local = state.feedback.notes.find((x) => x.id === n.id);
+    if (local) replaceNote({ ...local, images: [...local.images, r.path] });
+  }
+  renderNotes();
+}
+
+// ---------- pointer ----------
+
+/** @type {{ x: number, y: number, moved: boolean, id: number } | null} */
+let drag = null;
+
+function dragRect(/** @type {{x:number,y:number}} */ a, /** @type {{x:number,y:number}} */ b) {
+  const svg = state.svg;
+  if (!svg) return;
+  svg.querySelector(".review-drag")?.remove();
+  const inv = invert(ctm(svg));
+  const [x1, y1, x2, y2] = normRect(apply(inv, a), apply(inv, b));
+  const k = 1 / ctm(svg).a;
+  svg.append(
+    svgEl("rect", {
+      class: "review-drag",
+      x: x1,
+      y: y1,
+      width: x2 - x1,
+      height: y2 - y1,
+      "stroke-width": 1.5 * k,
+      "stroke-dasharray": `${6 * k} ${4 * k}`,
+    }),
+  );
+}
+
+ui.sheet.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  const pin = /** @type {Element} */ (e.target).closest?.(".review-pin");
+  if (pin && !state.spaceHeld) {
+    selectNote(/** @type {string} */ (pin.getAttribute("data-id")), "pin");
+    return;
+  }
+  if (!state.pinnable || panning()) return;
+  drag = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+  ui.sheet.setPointerCapture(e.pointerId);
+});
+
+// ---------- hover: show what a click would capture ----------
+
+/** @type {{ x: number, y: number, onPin: boolean } | null} */
+let hoverAt = null;
+let hoverFrame = 0;
+
+function scheduleHover() {
+  if (!hoverFrame) hoverFrame = requestAnimationFrame(updateHover);
+}
+
+/** Over the garment with the Pin tool: a crosshair, and a faint outline of the area a click captures. */
+function updateHover() {
+  hoverFrame = 0;
+  const svg = state.svg;
+  svg?.querySelector(".review-hover")?.remove();
+  const p = hoverAt;
+  const over = !!p && !!svg && state.pinnable && !panning() && !drag && !p.onPin && !!partAt(p.x, p.y);
+  ui.sheet.classList.toggle("is-over-garment", over);
+  if (!over || !svg || !p) return;
+  const at = apply(invert(ctm(svg)), p);
+  const [x1, y1, x2, y2] = clickRect(at.x, at.y);
+  const k = 1 / ctm(svg).a;
+  svg.append(
+    svgEl("rect", {
+      class: "review-hover",
+      x: x1,
+      y: y1,
+      width: x2 - x1,
+      height: y2 - y1,
+      rx: 4 * k,
+      "stroke-width": 1 * k,
+      "stroke-dasharray": `${4 * k} ${3 * k}`,
+    }),
+  );
+}
+
+ui.sheet.addEventListener("pointerleave", () => {
+  hoverAt = null;
+  scheduleHover();
+});
+
+ui.sheet.addEventListener("pointermove", (e) => {
+  if (!drag) {
+    hoverAt = { x: e.clientX, y: e.clientY, onPin: !!(/** @type {Element} */ (e.target).closest?.(".review-pin")) };
+    scheduleHover();
+    return;
+  }
+  if (e.pointerId !== drag.id) return;
+  if (!drag.moved) state.svg?.querySelector(".review-hover")?.remove();
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < DRAG_PX) return;
+  drag.moved = true;
+  dragRect(drag, { x: e.clientX, y: e.clientY });
+});
+
+ui.sheet.addEventListener("pointerup", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  state.svg?.querySelector(".review-drag")?.remove();
+  const target = d.moved ? boxTarget(d, { x: e.clientX, y: e.clientY }) : pointTarget(e.clientX, e.clientY);
+  if (target) createNote(target).catch(() => {});
+});
+
+ui.sheet.addEventListener("pointercancel", () => {
+  drag = null;
+  state.svg?.querySelector(".review-drag")?.remove();
+});
+
+// ---------- navigation: pan and zoom ----------
+
+/** @type {{ x: number, y: number, left: number, top: number, id: number } | null} */
+let pan = null;
+
+// Pan with the hand tool, with Space held, or with the middle button. Pins stay clickable with the hand.
+ui.scroll.addEventListener("pointerdown", (e) => {
+  const middle = e.button === 1;
+  if (!middle && !(e.button === 0 && panning())) return;
+  if (!middle && !state.spaceHeld && /** @type {Element} */ (e.target).closest?.(".review-pin")) return;
+  e.preventDefault();
+  pan = { x: e.clientX, y: e.clientY, left: ui.scroll.scrollLeft, top: ui.scroll.scrollTop, id: e.pointerId };
+  ui.scroll.setPointerCapture(e.pointerId);
+  ui.scroll.classList.add("is-grabbing");
+});
+
+ui.scroll.addEventListener("pointermove", (e) => {
+  if (!pan || e.pointerId !== pan.id) return;
+  ui.scroll.scrollLeft = pan.left - (e.clientX - pan.x);
+  ui.scroll.scrollTop = pan.top - (e.clientY - pan.y);
+});
+
+const endPan = () => {
+  pan = null;
+  ui.scroll.classList.remove("is-grabbing");
+};
+ui.scroll.addEventListener("pointerup", endPan);
+ui.scroll.addEventListener("pointercancel", endPan);
+// Middle-click on Linux pastes or starts autoscroll; we use it to pan.
+ui.scroll.addEventListener("auxclick", (e) => e.button === 1 && e.preventDefault());
+
+// Pinch on a trackpad, or Ctrl/⌘ + wheel, zooms around the cursor. A plain wheel or two fingers scroll.
+ui.scroll.addEventListener(
+  "wheel",
+  (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    setZoom(state.zoom * Math.exp(-Math.max(-100, Math.min(100, dy)) * 0.01), { x: e.clientX, y: e.clientY });
+  },
+  { passive: false },
+);
+
+// Double-click zooms in on a spot when panning (with the pin tool a click is a note).
+ui.scroll.addEventListener("dblclick", (e) => {
+  if (!panning()) return;
+  setZoom(e.shiftKey ? state.zoom / 2 : state.zoom * 2, { x: e.clientX, y: e.clientY });
+});
+
+/** @param {EventTarget|null} t */
+const isTyping = (t) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+document.addEventListener("keydown", (e) => {
+  if (isTyping(e.target) || e.altKey) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === " " && !mod) {
+    e.preventDefault(); // no page scroll, no button press
+    if (!state.spaceHeld) {
+      state.spaceHeld = true;
+      updateCursor();
+    }
+    return;
+  }
+  if (e.key === "+" || e.key === "=") setZoom(state.zoom * 1.5);
+  else if (e.key === "-" || e.key === "_") setZoom(state.zoom / 1.5);
+  else if (e.key === "0") setZoom(1);
+  else if (!mod && (e.key === "h" || e.key === "H")) setTool("hand");
+  else if (!mod && (e.key === "a" || e.key === "A")) setHideMarks(!state.hideMarks);
+  else if (!mod && (e.key === "p" || e.key === "P" || e.key === "v" || e.key === "V")) setTool("pin");
+  else return;
+  e.preventDefault(); // Ctrl/⌘ + − / = / 0 zoom the drawing, not the whole page
+});
+
+const releaseSpace = () => {
+  if (!state.spaceHeld) return;
+  state.spaceHeld = false;
+  updateCursor();
+};
+document.addEventListener("keyup", (e) => e.key === " " && releaseSpace());
+window.addEventListener("blur", releaseSpace);
+
+// ---------- wiring ----------
+
+ui.toolPin.addEventListener("click", () => setTool("pin"));
+ui.toolHand.addEventListener("click", () => setTool("hand"));
+ui.toolMarks.addEventListener("click", () => setHideMarks(!state.hideMarks));
+ui.zoomIn.addEventListener("click", () => setZoom(state.zoom * 1.5));
+ui.zoomOut.addEventListener("click", () => setZoom(state.zoom / 1.5));
+ui.zoomFit.addEventListener("click", () => setZoom(1));
+ui.send.addEventListener("click", () => sendNotes().catch(() => {}));
+// The report shows what is on screen: the current sketch with every note, or the chosen round as sent.
+// The link is set as it is used, after pending saves, so the report never misses the last words typed.
+ui.report.addEventListener("click", (e) => {
+  e.preventDefault();
+  const href = `/api/styles${stylePath()}/report${state.mode === "now" ? "" : `?round=${state.mode}`}`;
+  const tab = window.open("", "_blank");
+  flushSaves()
+    .then(() => Promise.allSettled([...inFlight]))
+    .catch(() => {})
+    .then(() => {
+      if (tab) tab.location.href = href;
+      else location.href = href;
+    });
+});
+
+ui.copyCheck.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText("check feedback");
+    ui.copyCheck.textContent = "Copied";
+  } catch {
+    ui.copyCheck.textContent = "Copy failed";
+  }
+});
+ui.stylePick.addEventListener("change", () => {
+  state.style = ui.stylePick.value;
+  try {
+    localStorage.setItem(STORE_KEY, state.style);
+  } catch {}
+  loadStyle().catch(() => {});
+});
+new ResizeObserver(() => layout()).observe(ui.scroll);
+
+export async function loadStyle() {
+  state.mode = "now";
+  state.selected = null;
+  state.zoom = 1;
+  reopening.clear();
+  reopenText.clear();
+  ui.sentLine.hidden = true;
+  ui.styleName.textContent = state.style;
+  document.title = `${state.style} review`;
+  // Stamp first: anything that changes after it is picked up by the next poll.
+  const style = state.style;
+  try {
+    const stampNow = await api(`${stylePath()}/stamp`);
+    const [svg, fb] = await Promise.all([api(`${stylePath()}/sketch.svg`), api(`${stylePath()}/feedback`)]);
+    if (style !== state.style) return; // the user picked another style meanwhile
+    lastStamp = { style, ...stampNow };
+    state.loadFailed = false;
+    state.feedback = fb;
+    showSketch(svg);
+    renderAll();
+  } catch {
+    if (style !== state.style) return;
+    // Show nothing of the previous style; the status line keeps the error and the poll retries.
+    state.loadFailed = true;
+    state.svg = null;
+    state.pinnable = false;
+    state.feedback = { version: 1, rounds: [], notes: [] };
+    ui.sheet.replaceChildren();
+    ui.rounds.replaceChildren();
+    ui.notes.replaceChildren();
+    setMatMessage(`Couldn't load ${style}. The page retries every 2 seconds.`);
+    updateSend();
+  }
+}
+
+async function init() {
+  state.styles = await api("");
+  ui.stylePick.replaceChildren(
+    ...state.styles.map((s) => {
+      const o = document.createElement("option");
+      o.value = o.textContent = s;
+      return o;
+    }),
+  );
+  let saved = null;
+  try {
+    saved = localStorage.getItem(STORE_KEY);
+  } catch {}
+  state.style = saved && state.styles.includes(saved) ? saved : state.styles[0];
+  ui.stylePick.value = state.style;
+  await loadStyle();
+}
+
+init()
+  .catch(() => {})
+  .finally(() => setTimeout(poll, 2000));

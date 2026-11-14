@@ -1,0 +1,722 @@
+/* calque: a plain canvas and an inspector panel. One accent marks what needs you. */
+
+:root {
+  color-scheme: light;
+  --canvas: #e6e6e6;
+  --paper: #ffffff;
+  --panel: #fafafa;
+  --ink: #1f1f1f;
+  --ink-soft: #6b6b6b;
+  --rule: #e2e2e2;
+  --control: #ffffff;
+  --hover: rgb(0 0 0 / 0.06);
+  --accent: #3b6ea8;
+  --danger: #b3412f;
+  /* Annotation colours. The sheet is white paper in both themes, so these stay the same in dark mode. */
+  --pin-open: #2f6fd0; /* draft and sent: waiting on Claude */
+  --pin-answered: #d48806; /* Claude replied: your turn */
+  --pin-done: #9a9a9a;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; /* the sketch's own face */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #2a2a2a;
+    --panel: #1e1e1e;
+    --ink: #e8e8e8;
+    --ink-soft: #9a9a9a;
+    --rule: #333333;
+    --control: #262626;
+    --hover: rgb(255 255 255 / 0.07);
+    --accent: #7ea6d6;
+    --danger: #e08a7a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+button,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- layout ---- */
+
+.table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  height: 100vh;
+}
+
+.mat {
+  position: relative;
+  min-width: 0;
+  background: var(--canvas);
+}
+
+.mat-scroll.is-panning,
+.mat-scroll.is-panning .sheet {
+  cursor: grab;
+}
+
+.mat-scroll.is-grabbing,
+.mat-scroll.is-grabbing .sheet {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.mat-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  display: grid;
+  padding: 32px;
+}
+
+.sheet {
+  margin: auto;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.08);
+  touch-action: none;
+  cursor: default;
+  transition: opacity 150ms ease;
+}
+
+.sheet.is-locked {
+  cursor: default;
+}
+
+.sheet svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  user-select: none;
+}
+
+.mat-message {
+  position: absolute;
+  left: 50%;
+  top: 24px;
+  transform: translateX(-50%);
+  margin: 0;
+  max-width: min(36rem, calc(100% - 32px));
+  padding: 6px 12px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  color: var(--ink-soft);
+}
+
+.toolbar {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+.tool {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.tool svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tool:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.tool[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+
+.zoom-level {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.tool-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--rule);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- panel ---- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--rule);
+}
+
+.panel-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.style-name {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#stylePick {
+  max-width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--control);
+}
+
+.rounds {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.rounds:empty {
+  display: none;
+}
+
+.rounds button {
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  background: var(--control);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rounds button + button {
+  border-left: 0;
+}
+
+.rounds button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.rounds button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.rounds button[aria-pressed="true"] {
+  background: var(--hover);
+  font-weight: 600;
+}
+
+.status {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--ink-soft);
+  border-bottom: 1px solid var(--rule);
+}
+
+.status.is-error {
+  color: var(--danger);
+}
+
+.notes {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 16px 16px;
+}
+
+.empty {
+  margin: 20px 0;
+  color: var(--ink-soft);
+}
+
+.group > h2,
+.group > summary {
+  margin: 16px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.group > summary {
+  cursor: pointer;
+}
+
+.note {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.group > h2 + .note,
+.group > summary + .note {
+  border-top: 0;
+}
+
+.note.is-selected {
+  background: var(--hover);
+  margin: 0 -8px;
+  padding-left: 8px;
+  padding-right: 8px;
+  border-radius: 6px;
+}
+
+.note-pin {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--pin-color);
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  background: var(--pin-color);
+}
+
+.note[data-status="draft"] .note-pin {
+  background: var(--paper);
+  color: var(--pin-color);
+}
+
+.note { --pin-color: var(--pin-open); }
+.note[data-status="answered"] { --pin-color: var(--pin-answered); }
+.note[data-status="done"],
+.note[data-status="wontfix"] { --pin-color: var(--pin-done); }
+
+.note-where {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.note-where .word {
+  font-weight: 600;
+}
+
+.note[data-status="answered"] .note-where .word {
+  color: var(--pin-answered);
+}
+
+.note-text {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--control);
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.note-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.note-images:empty {
+  display: none;
+}
+
+.note-images img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper);
+}
+
+.thread {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.thread li {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thread li.by-claude {
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--rule);
+}
+
+.thread .who {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.note-actions:empty {
+  display: none;
+}
+
+.note-actions button,
+button.quiet {
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--control);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.note-actions button:hover,
+button.quiet:hover {
+  border-color: var(--ink-soft);
+}
+
+.send {
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.sent-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--ink-soft);
+}
+
+button.primary {
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.report-link {
+  display: block;
+  margin-top: 8px;
+  text-align: center;
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.report-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+button.primary:disabled {
+  background: var(--hover);
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+/* ---- annotations on the sheet (sizes are set in sheet mm by app.js) ---- */
+
+.review-pin {
+  cursor: pointer;
+  --pin-color: var(--pin-open);
+}
+
+.review-pin[data-status="answered"] { --pin-color: var(--pin-answered); }
+.review-pin[data-status="done"],
+.review-pin[data-status="wontfix"] { --pin-color: var(--pin-done); }
+
+/* The captured area, tinted so it's clear what has been annotated. */
+.review-pin .area {
+  fill: color-mix(in srgb, var(--pin-color) 14%, transparent);
+  stroke: var(--pin-color);
+}
+
+.review-pin[data-status="done"] .area,
+.review-pin[data-status="wontfix"] .area {
+  fill: color-mix(in srgb, var(--pin-color) 6%, transparent);
+  stroke-dasharray: 2 1.5;
+}
+
+.review-pin.is-hot .area,
+.review-pin:hover .area {
+  fill: color-mix(in srgb, var(--pin-color) 26%, transparent);
+}
+
+.review-pin .spot {
+  fill: var(--pin-color);
+  stroke: #fff;
+}
+
+.review-pin .head {
+  fill: var(--pin-color);
+  stroke: #fff;
+}
+
+.review-pin .num {
+  fill: #fff;
+  font-family: var(--font);
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+/* A draft is not sent yet: a white badge with a coloured ring. */
+.review-pin[data-status="draft"] .head {
+  fill: #fff;
+  stroke: var(--pin-color);
+}
+
+.review-pin[data-status="draft"] .num {
+  fill: var(--pin-color);
+}
+
+/* With the Pin tool over the garment: where a click would capture. */
+.sheet.is-over-garment,
+.sheet.is-over-garment svg {
+  cursor: crosshair;
+}
+
+.review-hover {
+  fill: color-mix(in srgb, var(--pin-open) 6%, transparent);
+  stroke: var(--pin-open);
+  pointer-events: none;
+}
+
+/* The one moment: Claude's reply lands. The pin drops in and its note gets a brief wash. */
+.sheet.is-fading {
+  opacity: 0;
+}
+
+.review-pin.is-new .head,
+.review-pin.is-new .area {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pin-drop 180ms ease-out;
+}
+
+.note.is-new {
+  animation: note-wash 1s ease-out;
+}
+
+@keyframes pin-drop {
+  from {
+    transform: scale(1.4);
+  }
+}
+
+@keyframes note-wash {
+  from {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    transition: none;
+  }
+
+  .review-pin.is-new .head,
+  .note.is-new {
+    animation: none;
+  }
+}
+
+.review-drag {
+  fill: color-mix(in srgb, var(--pin-open) 10%, transparent);
+  stroke: var(--pin-open);
+  pointer-events: none;
+}
+
+/* ---- small screens: panel under the mat ---- */
+
+@media (max-width: 799px) {
+  .table {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 60vh auto;
+    height: auto;
+  }
+
+  .mat-scroll {
+    padding: 16px;
+  }
+
+  .panel-head,
+  .notes,
+  .send,
+  .status {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .notes {
+    overflow: visible;
+  }
+
+  .send {
+    position: sticky;
+    bottom: 0;
+  }
+}
+
+/* ---- note location and close-up ---- */
+
+.thumb-holder {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.note-loc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-thumb-btn {
+  display: block;
+  width: 100%;
+  margin: 6px 0 2px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--paper);
+  cursor: zoom-in;
+}
+
+.note-thumb-btn:hover {
+  border-color: var(--ink-soft);
+}
+
+.note-thumb {
+  display: block;
+  width: 100%;
+  max-height: 140px;
+  pointer-events: none;
+}
+
+.note-thumb-btn {
+  --pin-color: inherit;
+}
+
+.thumb-area {
+  fill: color-mix(in srgb, var(--pin-color) 10%, transparent);
+  stroke: var(--pin-color);
+  stroke-width: 1.5px;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.thumb-spot {
+  fill: var(--pin-color);
+}
+
+/* Clear view toggle: an open eye, or a struck-out one while annotations are hidden. */
+#toolMarks .eye-shut,
+#toolMarks[aria-pressed="true"] .eye-open {
+  display: none;
+}
+
+#toolMarks[aria-pressed="true"] .eye-shut {
+  display: block;
+}
+
+.note-hint {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
