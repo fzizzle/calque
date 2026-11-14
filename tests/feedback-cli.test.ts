@@ -9,12 +9,13 @@ import { readFeedback } from "../src/store";
 let root: string;
 
 const fixture: FeedbackFile = {
-  version: 1,
+  version: 2,
   rounds: [{ n: 1, sentAt: "2026-11-14T10:00:00.000Z", sketchSnapshot: "feedback/round-1.svg" }],
   notes: [
     {
       id: "n2",
       round: 1,
+      rounds: [1],
       status: "sent",
       target: { kind: "point", view: "front", parts: ["outline leaf", "collar leaf"], at: [41.234, -118.06], sheetAt: [212.4, 48.1] },
       text: "tips too long",
@@ -24,6 +25,7 @@ const fixture: FeedbackFile = {
     {
       id: "n3",
       round: null,
+      rounds: [],
       status: "draft",
       target: { kind: "box", view: "back", parts: [], box: [0, 0, 10, 10], sheetBox: [0, 0, 1, 1] },
       text: "secret draft words",

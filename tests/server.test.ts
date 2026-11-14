@@ -65,7 +65,7 @@ describe("review server", () => {
     expect(await svg.text()).toBe("<svg>a</svg>");
     const st = (await (await fetch(`${base}/api/styles/a/stamp`)).json()) as { sketch: number; feedback: number };
     expect(st.sketch).toBeGreaterThan(0);
-    expect(await (await fetch(`${base}/api/styles/a/feedback`)).json()).toEqual({ version: 1, rounds: [], notes: [] });
+    expect(await (await fetch(`${base}/api/styles/a/feedback`)).json()).toEqual({ version: 2, rounds: [], notes: [] });
   });
 
   it("rejects path traversal", async () => {

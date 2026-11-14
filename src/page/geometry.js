@@ -5,10 +5,10 @@
 /** @typedef {{a:number,b:number,c:number,d:number,e:number,f:number}} Matrix */
 /** @typedef {{x:number,y:number}} Pt */
 /** @typedef {[number, number, number, number]} Rect */
-/** @typedef {"front"|"back"} ViewId */
+/** `front` and `back` are a garment's views; `sheet` is a drawing with no views, in the sheet's own units. @typedef {"front"|"back"|"sheet"} ViewId */
 /** @typedef {{ classes: string[], viewId: ViewId|null, fillOnly: boolean }} StackEntry */
 /**
- * @typedef {{ kind: "point", view: ViewId, parts: string[], at: [number, number], sheetAt: [number, number] }
+ * @typedef {{ kind: "point", view: ViewId, parts: string[], at: [number, number], sheetAt: [number, number], size?: [number, number] }
  *         | { kind: "box", view: ViewId, parts: string[], box: Rect, sheetBox: Rect }} Target
  */
 
@@ -102,14 +102,16 @@ const KIND_WORDS = new Set(["outline", "seam", "stitch", "edge", "rib-hatch"]);
 /** @param {string} s */
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** "Leaf outline, front view" | "Area on the back view". @param {Target} target */
+/** "Leaf outline, front view" | "Area on the back view" | "Area on the drawing". @param {Target} target */
 export function partLabel(target) {
-  if (target.kind === "box") return `Area on the ${target.view} view`;
+  const onSheet = target.view === "sheet";
+  if (target.kind === "box") return onSheet ? "Area on the drawing" : `Area on the ${target.view} view`;
   const first = target.parts[0];
-  if (!first) return cap(`${target.view} view`);
+  if (!first) return onSheet ? "Point on the drawing" : cap(`${target.view} view`);
   const words = first.split(/\s+/);
   if (KIND_WORDS.has(words[0]) && words.length > 1) words.push(/** @type {string} */ (words.shift()));
-  return `${cap(words.join(" ").replace(/-/g, " "))}, ${target.view} view`;
+  const part = cap(words.join(" ").replace(/[-_#]/g, " ").trim());
+  return onSheet ? part : `${part}, ${target.view} view`;
 }
 
 /** @param {number} v */
@@ -127,6 +129,14 @@ function spot(x, y) {
  * @param {Target} target @returns {string}
  */
 export function locationLabel(target) {
+  if (target.view === "sheet") {
+    // No garment to measure from: the position on the sheet, in the sheet's own units.
+    /** @param {number} v */
+    const u = (v) => String(Math.round(v));
+    if (target.kind === "point") return `at ${u(target.at[0])}, ${u(target.at[1])}`;
+    const [a, b, c, d] = target.box;
+    return `${u(c - a)} × ${u(d - b)} at ${u((a + c) / 2)}, ${u((b + d) / 2)}`;
+  }
   if (target.kind === "point") return spot(target.at[0], target.at[1]);
   const [x1, y1, x2, y2] = target.box;
   return `${mm(x2 - x1)} × ${mm(y2 - y1)} around ${spot((x1 + x2) / 2, (y1 + y2) / 2)}`;
@@ -135,15 +145,39 @@ export function locationLabel(target) {
 /** The area a plain click captures, in sheet units (mm on the sheet): about 160 × 115 garment mm at 1:5.8. */
 export const CLICK_AREA = /** @type {const} */ ([28, 20]);
 
-/** The click area centred on a sheet point. @param {number} x @param {number} y @returns {Rect} */
-export function clickRect(x, y) {
-  const [w, h] = CLICK_AREA;
+/**
+ * The click area for a sheet of a given width, in its units: the same share of the sheet as 28 × 20
+ * is of an A3 sheet in mm. Undefined for that A3 sheet, so its notes stay as they always were.
+ * @param {number} sheetWidth @returns {[number, number]|undefined}
+ */
+export function clickSize(sheetWidth) {
+  if (!(sheetWidth > 0) || Math.abs(sheetWidth - 420) < 0.5) return undefined;
+  const k = sheetWidth / 420;
+  return [Math.round(CLICK_AREA[0] * k * 100) / 100, Math.round(CLICK_AREA[1] * k * 100) / 100];
+}
+
+/**
+ * The click area centred on a sheet point.
+ * @param {number} x @param {number} y @param {readonly [number, number]} [size] @returns {Rect}
+ */
+export function clickRect(x, y, size = CLICK_AREA) {
+  const [w, h] = size;
   return [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+}
+
+/**
+ * A placed note's area on the shown sheet: the click area round its point, or its box.
+ * @param {Target} target @param {{ tip?: Pt, rect?: Rect }} placed @returns {Rect}
+ */
+export function placedRect(target, placed) {
+  if (placed.rect) return placed.rect;
+  const tip = /** @type {Pt} */ (placed.tip);
+  return clickRect(tip.x, tip.y, target.kind === "point" ? target.size : undefined);
 }
 
 /** A note's area on the sheet as x1, y1, x2, y2: the click area for a point, the drawn box otherwise. @param {Target} target @returns {Rect} */
 export function noteRect(target) {
-  return target.kind === "point" ? clickRect(target.sheetAt[0], target.sheetAt[1]) : target.sheetBox;
+  return target.kind === "point" ? clickRect(target.sheetAt[0], target.sheetAt[1], target.size) : target.sheetBox;
 }
 
 /**

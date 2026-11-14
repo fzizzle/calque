@@ -15,12 +15,13 @@ const SKETCH =
 const NOW = "2026-11-14T12:00:00.000Z";
 
 const feedback: FeedbackFile = {
-  version: 1,
+  version: 2,
   rounds: [{ n: 1, sentAt: "2026-11-13T10:00:00.000Z", sketchSnapshot: "feedback/round-1.svg" }],
   notes: [
     {
       id: "n1",
       round: 1,
+      rounds: [1],
       status: "answered",
       target: { kind: "point", view: "front", parts: ["outline leaf", "collar leaf"], at: [50, -100], sheetAt: [7, 8] },
       text: "tips too long <see ref>",
@@ -30,6 +31,7 @@ const feedback: FeedbackFile = {
     {
       id: "n2",
       round: null,
+      rounds: [],
       status: "draft",
       target: { kind: "box", view: "back", parts: [], box: [0, 0, 100, 50], sheetBox: [1, 2, 3, 4] },
       text: "hangs too stiff",
@@ -39,6 +41,7 @@ const feedback: FeedbackFile = {
     {
       id: "n3",
       round: null,
+      rounds: [],
       status: "draft",
       target: { kind: "point", view: "front", parts: ["body"], at: [0, 0], sheetAt: [0, 0] },
       text: "  ",
@@ -115,7 +118,7 @@ describe("renderReport", () => {
   });
 
   it("says so when there is nothing to report", () => {
-    expect(render({ feedback: { version: 1, rounds: [], notes: [] } })).toContain("No notes to report.");
+    expect(render({ feedback: { version: 2, rounds: [], notes: [] } })).toContain("No notes to report.");
   });
 
   it("refuses a sketch that isn't an SVG with a viewBox", () => {

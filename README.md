@@ -12,25 +12,40 @@ A calque is the sheet of tracing paper laid over a drawing to mark it up.
 
 Requires Node 20+.
 
+In this repo:
+
 ```bash
 npm install
 npm run review -- --dir examples
 ```
 
-This opens the review page at http://localhost:4800 (set `PORT` to change it).
+In another project, install it from GitHub and run it there:
+
+```bash
+npm install --save-dev github:fzizzle/calque
+npx calque review --dir designs
+```
+
+This opens the review page at http://localhost:4800 (`--port` or `PORT` changes it).
 
 - Click the drawing to pin a note, or drag to mark an area.
+- Scroll over the drawing to zoom. To move around, use the Pan tool, hold Space and drag, or drag with the middle button.
+- Click a note's bubble and press Delete to remove it. Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) cover pinning and deleting.
 - Paste or drop an image into a note to attach a reference.
-- Press **Send** to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them.
+- Press **Send** to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them, with the notes that went out in that round.
 - **Open report** shows the report for what is on screen. Print it from the browser to get a PDF.
+
+The page updates by itself the moment the drawing or a reply changes on disk.
 
 ## The folder of designs
 
-calque works on a folder with one subfolder per design, each holding a `sketch.svg`. The folder is `--dir <folder>`, or `CALQUE_DIR`, or `./styles`.
+calque works on a folder with one subfolder per design, each holding a drawing. The folder is `--dir <folder>`, or `CALQUE_DIR`, or `./styles`.
+
+The drawing can be an SVG, a PNG, JPEG or WebP image, or a PDF (its first page). When a folder holds several, calque takes `sketch.*`, then `drawing.*`, then the first by name. A PDF needs `pdftocairo`, which comes with poppler.
 
 Notes live next to the drawing in `<design>/feedback.json`. Snapshots and images live in `<design>/feedback/`.
 
-Today the drawing must be an SVG with its views in `<g id="front">` and `<g id="back">`, as [toile](https://github.com/fzizzle/toile) draws them. Any image or PDF is planned.
+A note records where it is in the drawing's own units. An SVG drawn by [toile](https://github.com/fzizzle/toile), with its views in `<g id="front">` and `<g id="back">`, gets more: each note also records the view, the part under the pin and the position in garment mm, so it stays on the garment when the sheet is redrawn at another scale.
 
 ## Commands
 
@@ -40,16 +55,20 @@ Today the drawing must be an SVG with its views in `<g id="front">` and `<g id="
 | `calque report` | writes a report per design to `out/calque/` |
 | `calque report <design> --round 2 --out file.html` | one design, one round, as it was sent |
 | `calque feedback` | lists the notes waiting for a reply |
+| `calque feedback wait` | waits until notes are sent, then lists them |
 | `calque feedback reply <design> <id> "<text>" --commit <sha>` | answers a note |
 | `calque feedback wontfix <design> <id> "<reason>"` | declines a note |
 
 In this repo, run them as `npm run review`, `npm run report` and `npm run feedback`, with arguments after `--`.
+
+An agent that runs `calque feedback wait` in the background is woken when you press Send, so you don't have to tell it to check.
 
 ## Code
 
 | Path | Contents |
 |---|---|
 | `src/feedback.ts` | the note model and its steps (draft, sent, answered, done) |
+| `src/drawing.ts` | finding a design's drawing and turning it into one SVG sheet |
 | `src/store.ts` | reading and writing `feedback.json`, snapshots, images |
 | `src/server.ts` | the local server behind the page |
 | `src/page` | the review page (plain JS, no build step) |
@@ -60,5 +79,7 @@ In this repo, run them as `npm run review`, `npm run report` and `npm run feedba
 npm test
 npm run typecheck
 ```
+
+`tests/page.test.ts` drives the page in a real browser. It uses a Chromium or Chrome already on the machine (or the one `CALQUE_BROWSER` points at) and is skipped when there is none.
 
 `docs/` holds the original design, plan and follow-ups, written when calque was toile's review page.

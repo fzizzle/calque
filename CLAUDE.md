@@ -18,4 +18,6 @@ The user pins notes on a drawing, presses Send, and then says "check feedback". 
 5. If a note is unclear, reply with your question instead of a fix. It shows as answered, and the user answers by reopening it.
 6. Tell the user in chat which notes you answered. The page picks up the new drawing and the replies by itself.
 
+To be told when notes arrive instead of waiting to be asked, run `calque feedback wait` as a background command. It exits and lists the notes as soon as the user presses Send; then follow the steps above and start it again.
+
 Never edit `feedback.json` by hand. The page and the commands each change only their own parts of a note.

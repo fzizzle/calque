@@ -1,0 +1,263 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { reply } from "../src/feedback";
+import { createReviewServer } from "../src/server";
+import { readFeedback, updateFeedback } from "../src/store";
+import { png } from "./helpers";
+
+/**
+ * The review page in a real browser: pin, drag, type, send, a reply arriving, reopen. It needs a
+ * Chromium or Chrome on the machine (or CALQUE_BROWSER pointing at one) and is skipped without.
+ */
+
+function findBrowser(): string | undefined {
+  if (process.env.CALQUE_BROWSER) return process.env.CALQUE_BROWSER;
+  for (const name of ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome"]) {
+    try {
+      return execFileSync("which", [name], { encoding: "utf8" }).trim() || undefined;
+    } catch {
+      // not this one
+    }
+  }
+  return undefined;
+}
+
+const browserPath = findBrowser();
+const repo = fileURLToPath(new URL("..", import.meta.url));
+
+describe.skipIf(!browserPath)("the review page in a browser", () => {
+  let browser: Browser;
+  let page: Page;
+  let root: string;
+  let server: Server;
+  let base: string;
+  const errors: string[] = [];
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ executablePath: browserPath });
+  }, 30000);
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), "calque-page-"));
+    cpSync(join(repo, "examples", "tee-crew-001"), join(root, "tee"), { recursive: true });
+    mkdirSync(join(root, "board"));
+    writeFileSync(join(root, "board", "board.png"), png(800, 600));
+    server = createReviewServer({ stylesDir: root, pageDir: join(repo, "src", "page") });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    base = `http://localhost:${(server.address() as AddressInfo).port}`;
+    page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    errors.length = 0;
+    page.on("pageerror", (e) => errors.push(e.message));
+  });
+
+  afterEach(async () => {
+    await page.close();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    rmSync(root, { recursive: true, force: true });
+    expect(errors).toEqual([]);
+  });
+
+  async function open(design: string): Promise<void> {
+    await page.goto(base);
+    await page.selectOption("#stylePick", design);
+    await page.waitForSelector("#sheet svg");
+    await expect.poll(() => page.locator("#styleName").textContent()).toBe(design);
+  }
+
+  /** A point on the front view, as fractions of its box. */
+  async function onFront(fx: number, fy: number): Promise<{ x: number; y: number }> {
+    const box = (await page.locator("#sheet svg #front").boundingBox())!;
+    return { x: box.x + box.width * fx, y: box.y + box.height * fy };
+  }
+
+  it("pin, type, send, see the reply arrive, reopen", async () => {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    const draft = page.locator(".note textarea[data-id]");
+    await expect.poll(() => draft.count()).toBe(1);
+    // The new note is ready to type in, and has a mark on the sheet.
+    expect(await draft.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true);
+    expect(await page.locator(".review-pin").count()).toBe(1);
+    await page.keyboard.type("hem too long");
+    await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+
+    const dir = join(root, "tee");
+    const note = readFeedback(dir).notes[0];
+    expect(note).toMatchObject({ id: "n1", status: "sent", text: "hem too long", round: 1, rounds: [1] });
+    expect(note.target.view).toBe("front");
+    expect(note.images).toEqual(["feedback/n1-area.png"]);
+
+    // A reply from the command line shows up without a reload, and quickly.
+    const started = Date.now();
+    updateFeedback(dir, (f) => reply(f, "n1", { text: "Shortened by 20 mm.", commit: "abc1234" }, new Date().toISOString()));
+    await expect.poll(() => page.locator('.note[data-status="answered"]').count(), { interval: 20 }).toBe(1);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(await page.locator(".thread").textContent()).toContain("Shortened by 20 mm.");
+
+    await page.click("text=Reopen");
+    await page.keyboard.type("still too long");
+    await page.click("text=Reopen with reply");
+    await expect.poll(() => page.locator('.note[data-status="draft"]').count()).toBe(1);
+    // Round 1 still shows the note it went out with.
+    await page.click("text=Round 1");
+    await expect.poll(() => page.locator("#matMessage").textContent()).toContain("Round 1, as sent");
+    expect(await page.locator(".note").count()).toBe(1);
+    expect(await page.locator(".review-pin").count()).toBe(1);
+  }, 30000);
+
+  it("drag marks an area, and a reply elsewhere doesn't disturb typing", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("first");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+
+    const b = await onFront(0.45, 0.55);
+    const c = await onFront(0.7, 0.75);
+    await page.mouse.move(b.x, b.y);
+    await page.mouse.down();
+    await page.mouse.move(c.x, c.y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    expect(readFeedback(join(root, "tee")).notes[1].target.kind).toBe("box");
+    await page.keyboard.type("second, half wr");
+    updateFeedback(join(root, "tee"), (f) => reply(f, "n1", { text: "Fixed." }, new Date().toISOString()));
+    await expect.poll(() => page.locator('.note[data-status="answered"]').count(), { interval: 20 }).toBe(1);
+    await page.keyboard.type("itten");
+    const draft = page.locator('.note textarea[data-id="n2"]');
+    expect(await draft.inputValue()).toBe("second, half written");
+    expect(await draft.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true);
+  }, 30000);
+
+  it("a plain image can be pinned anywhere", async () => {
+    await open("board");
+    const box = (await page.locator("#sheet svg").boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.5);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    expect(await page.locator(".note-where").first().textContent()).toContain("Point on the drawing");
+    const target = readFeedback(join(root, "board")).notes[0].target;
+    expect(target).toMatchObject({ kind: "point", view: "sheet", parts: [] });
+    if (target.kind !== "point") throw new Error("expected a point");
+    expect(target.at[0]).toBeGreaterThan(190);
+    expect(target.at[0]).toBeLessThan(210);
+    expect(target.at[1]).toBeGreaterThan(290);
+    expect(target.at[1]).toBeLessThan(310);
+    // The click area is scaled to the sheet: 800 wide instead of 420.
+    expect(target.size?.[0]).toBeCloseTo(53.33, 1);
+    await page.keyboard.type("crop this");
+    const report = await (await fetch(`${base}/api/styles/board/report`)).text();
+    await expect.poll(async () => (await (await fetch(`${base}/api/styles/board/report`)).text()).includes("crop this")).toBe(true);
+    expect(report).toContain('viewBox="0 0 800 600"');
+  }, 30000);
+
+  it("Delete removes the note picked on the drawing, and Undo puts it back", async () => {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("hem too long");
+    // Delete while typing edits the text; it takes a click on the bubble to pick the note.
+    await page.keyboard.press("Delete");
+    expect(await page.locator(".note").count()).toBe(1);
+    await page.locator(".review-pin .head").click();
+    await page.keyboard.press("Delete");
+    await expect.poll(() => page.locator(".note").count()).toBe(0);
+    expect(await page.locator(".review-pin").count()).toBe(0);
+    await expect.poll(() => readFeedback(join(root, "tee")).notes.length).toBe(0);
+    await page.click("text=Undo");
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("hem too long");
+
+    // A note that has been sent stays, and the page says why.
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    await page.locator(".review-pin .head").click();
+    await page.keyboard.press("Delete");
+    await expect.poll(() => page.locator("#status").textContent()).toContain("has been sent, so it stays");
+    expect(readFeedback(join(root, "tee")).notes.length).toBe(1);
+  }, 30000);
+
+  it("the wheel over the drawing zooms in on the spot under the cursor", async () => {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.move(at.x, at.y);
+    expect(await page.locator("#zoomFit").textContent()).toBe("Fit");
+    await page.mouse.wheel(0, -300);
+    await expect.poll(() => page.locator("#zoomFit").textContent()).not.toBe("Fit");
+    // The spot under the cursor stays put.
+    const after = await onFront(0.5, 0.5);
+    expect(Math.abs(after.x - at.x)).toBeLessThan(3);
+    expect(Math.abs(after.y - at.y)).toBeLessThan(3);
+    await page.mouse.wheel(0, 2000);
+    await expect.poll(() => page.locator("#zoomFit").textContent()).toBe("Fit");
+  }, 30000);
+
+  it("Ctrl+Z takes back the last pin or delete", async () => {
+    await open("tee");
+    const dir = join(root, "tee");
+    const a = await onFront(0.4, 0.4);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("first");
+    const b = await onFront(0.6, 0.7);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    // Straight after pinning, with nothing typed, Ctrl+Z takes the pin back.
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await expect.poll(() => readFeedback(dir).notes.map((n) => n.text)).toEqual(["first"]);
+
+    // Delete the first note, then bring it back with its words.
+    await page.locator(".review-pin .head").click();
+    await page.keyboard.press("Delete");
+    await expect.poll(() => page.locator(".note").count()).toBe(0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await expect.poll(() => readFeedback(dir).notes.map((n) => n.text)).toEqual(["first"]);
+
+    // In a box with text, Ctrl+Z is the text's own undo and the note stays.
+    await page.keyboard.press("Control+z");
+    expect(await page.locator(".note").count()).toBe(1);
+
+    // The toolbar buttons do the same, and Redo does again what Undo took back.
+    expect(await page.locator("#redo").isDisabled()).toBe(false);
+    await page.click("#redo");
+    await expect.poll(() => page.locator(".note").count()).toBe(0);
+    await page.click("#undo");
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await expect.poll(() => readFeedback(dir).notes.map((n) => n.text)).toEqual(["first"]);
+    // A new action leaves nothing to redo.
+    await page.click("#redo");
+    await expect.poll(() => page.locator(".note").count()).toBe(0);
+    const c = await onFront(0.5, 0.5);
+    await page.mouse.click(c.x, c.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    expect(await page.locator("#redo").isDisabled()).toBe(true);
+    expect(await page.locator("#undo").isDisabled()).toBe(false);
+  }, 30000);
+
+  it("the report leads back to the design it came from", async () => {
+    // "tee" is not the first design, so landing on it shows the link carried its name.
+    await page.goto(`${base}/api/styles/tee/report`);
+    await page.click("text=Back to the drawing");
+    await page.waitForSelector("#sheet svg");
+    await expect.poll(() => page.locator("#styleName").textContent()).toBe("tee");
+    expect(new URL(page.url()).search).toBe("");
+  }, 30000);
+});

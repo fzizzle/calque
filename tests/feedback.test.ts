@@ -22,11 +22,11 @@ const LATER = "2026-11-14T11:00:00.000Z";
 const point: Target = { kind: "point", view: "front", parts: ["outline leaf"], at: [41.2, -118], sheetAt: [212.4, 48.1] };
 
 function note(id: string, status: Note["status"], round: number | null = null): Note {
-  return { id, round, status, target: point, text: `text ${id}`, images: [], thread: [] };
+  return { id, round, rounds: round === null ? [] : [round], status, target: point, text: `text ${id}`, images: [], thread: [] };
 }
 
 function file(...notes: Note[]): FeedbackFile {
-  return { version: 1, rounds: [], notes };
+  return { version: 2, rounds: [], notes };
 }
 
 function code(fn: () => unknown): string | undefined {

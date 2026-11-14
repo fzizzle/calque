@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, watch } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join } from "node:path";
 import { z } from "zod";
+import { DrawingError, sheetSvg } from "./drawing";
 import {
   addNote,
   deleteDraft,
@@ -17,20 +18,23 @@ import {
 import { buildReport, ReportError } from "./report";
 import {
   CorruptFeedbackError,
+  drawingOf,
   feedbackFilePath,
   IMAGE_TYPES,
   listStyles,
   readFeedback,
+  removeNoteFiles,
   resolveStyle,
   saveAreaShot,
   saveImage,
+  snapshotOf,
   snapshotSketch,
   stamp,
   updateFeedback,
   type ImageType,
 } from "./store";
 
-/** Local review page: serves the page files and a JSON API over styles/<style>/feedback.json. */
+/** Local review page: serves the page files and a JSON API over each design's feedback.json. */
 
 const PAGE_FILES = new Set(["index.html", "app.js", "geometry.js", "styles.css"]);
 const MIME: Record<string, string> = {
@@ -118,6 +122,46 @@ function sendFile(res: ServerResponse, path: string): void {
   res.end(readFileSync(path));
 }
 
+/** A round number from `?round=`, or undefined when there is none. */
+function roundParam(url: URL): number | undefined {
+  const q = url.searchParams.get("round");
+  if (q === null) return undefined;
+  const round = Number(q);
+  if (!(Number.isInteger(round) && round > 0)) throw new HttpError(400, "round must be a round number.");
+  return round;
+}
+
+/**
+ * Tell the page the moment the drawing or the notes change, over server-sent events. Each message
+ * is the design's stamp; the page compares it with the one it has.
+ */
+function streamChanges(req: IncomingMessage, res: ServerResponse, dir: string): void {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+  const push = () => res.write(`data: ${JSON.stringify(stamp(dir))}\n\n`);
+  push();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    clearInterval(beat);
+    watcher?.close();
+    res.end();
+  };
+  // A write is a temp file and a rename, so several events arrive together; one message covers them.
+  let watcher: ReturnType<typeof watch> | undefined;
+  try {
+    watcher = watch(dir, () => {
+      clearTimeout(timer);
+      timer = setTimeout(push, 15);
+    });
+    watcher.on("error", stop);
+  } catch {
+    // No watching here (a network drive, say): the page falls back to asking every 2 seconds.
+  }
+  const beat = setInterval(() => res.write(": still here\n\n"), 25000);
+  if (!watcher) return stop();
+  req.on("close", stop);
+}
+
 function noteOf(f: FeedbackFile, id: string): Note {
   const n = f.notes.find((x) => x.id === id);
   if (!n) throw new FeedbackError("not-found", `No note ${id}.`);
@@ -156,8 +200,17 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
     const id = rest[1];
 
     switch (route) {
-      case "GET sketch.svg":
-        return sendFile(res, join(dir, "sketch.svg"));
+      case "GET sketch.svg": {
+        // The drawing as one SVG sheet, whatever file it is; `?round=N` gives it as that round was sent.
+        const round = roundParam(url);
+        const drawing = round === undefined ? drawingOf(dir) : snapshotOf(dir, readFeedback(dir), round);
+        if (!drawing) throw new HttpError(404, `No round ${round}.`);
+        res.writeHead(200, { "content-type": MIME[".svg"], "cache-control": "no-store" });
+        res.end(sheetSvg(drawing));
+        return;
+      }
+      case "GET events":
+        return streamChanges(req, res, dir);
       case "GET stamp":
         return send(res, 200, stamp(dir));
       case "GET feedback":
@@ -180,6 +233,7 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
       }
       case "DELETE notes/:id":
         updateFeedback(dir, (f) => deleteDraft(f, id));
+        removeNoteFiles(dir, id);
         return send(res, 204);
       case "POST notes/:id/done":
         return send(res, 200, noteOf(updateFeedback(dir, (f) => markDone(f, id)), id));
@@ -190,41 +244,46 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
       case "POST notes/:id/images": {
         const type = (req.headers["content-type"] ?? "").split(";")[0].trim() as ImageType;
         if (!IMAGE_TYPES.includes(type)) throw new HttpError(415, "Only PNG, JPEG or WebP images.");
-        const note = noteOf(readFeedback(dir), id);
-        if (note.status !== "draft") throw new FeedbackError("wrong-status", `Can't add images to note ${id}: it is ${note.status}.`);
         const bytes = await readBody(req, MAX_IMAGE);
-        const path = saveImage(dir, id, bytes, type);
-        updateFeedback(dir, (f) => editDraft(f, id, { images: [...noteOf(f, id).images, path] }));
+        // The file is written while the notes are locked, so it can't be left behind by a note
+        // that was sent or deleted in the meantime.
+        let path = "";
+        updateFeedback(dir, (f) => {
+          const note = noteOf(f, id);
+          if (note.status !== "draft") throw new FeedbackError("wrong-status", `Can't add images to note ${id}: it is ${note.status}.`);
+          path = saveImage(dir, id, bytes, type);
+          return editDraft(f, id, { images: [...note.images, path] });
+        });
         return send(res, 201, { path });
       }
       case "POST notes/:id/area": {
         const type = (req.headers["content-type"] ?? "").split(";")[0].trim();
         if (type !== "image/png") throw new HttpError(415, "The area screenshot must be a PNG.");
-        const note = noteOf(readFeedback(dir), id);
-        if (note.status !== "draft") throw new FeedbackError("wrong-status", `Can't change note ${id}: it is ${note.status}.`);
-        const path = saveAreaShot(dir, id, await readBody(req, MAX_IMAGE));
+        const bytes = await readBody(req, MAX_IMAGE);
+        let path = "";
         updateFeedback(dir, (f) => {
-          const images = noteOf(f, id).images.filter((p) => p !== path);
-          return editDraft(f, id, { images: [path, ...images] });
+          const note = noteOf(f, id);
+          if (note.status !== "draft") throw new FeedbackError("wrong-status", `Can't change note ${id}: it is ${note.status}.`);
+          path = saveAreaShot(dir, id, bytes);
+          return editDraft(f, id, { images: [path, ...note.images.filter((p) => p !== path)] });
         });
         return send(res, 201, { path });
       }
       case "POST send": {
         let round;
         updateFeedback(dir, (f) => {
-          const r = sendDrafts(f, now());
+          const r = sendDrafts(f, now(), drawingOf(dir).ext);
+          // Taken before the round is written: a round never exists without its snapshot.
+          snapshotSketch(dir, r.round.n);
           round = r.round;
           return r.file;
         });
-        snapshotSketch(dir, round!.n);
         return send(res, 200, round);
       }
     }
     if (method === "GET" && rest.length === 1 && rest[0] === "report") {
-      const q = url.searchParams.get("round");
-      const round = q === null ? undefined : Number(q);
-      if (round !== undefined && !(Number.isInteger(round) && round > 0)) throw new HttpError(400, "round must be a round number.");
-      const html = buildReport(dir, seg[2], { round, now: now() });
+      const round = roundParam(url);
+      const html = buildReport(dir, seg[2], { round, now: now(), backHref: `/?design=${encodeURIComponent(seg[2])}` });
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
       res.end(html);
       return;
@@ -243,6 +302,7 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
       if (e instanceof FeedbackError) return send(res, FEEDBACK_STATUS[e.code], { error: e.message });
       if (e instanceof ReportError) return send(res, 404, { error: e.message });
       if (e instanceof CorruptFeedbackError) return send(res, 500, { error: e.message });
+      if (e instanceof DrawingError) return send(res, 422, { error: e.message });
       send(res, 500, { error: (e as Error).message ?? "Server error." });
     });
   });

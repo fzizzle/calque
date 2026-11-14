@@ -4,26 +4,33 @@ import { FeedbackError, pending, reply, type Note } from "../feedback";
 import { CorruptFeedbackError, isAreaShot, listStyles, readFeedback, resolveStyle, updateFeedback } from "../store";
 
 /**
- * Claude's side of the review page.
- *   calque feedback                                   list notes waiting for Claude
- *   calque feedback reply <style> <id> "<text>" [--commit <sha>]
- *   calque feedback wontfix <style> <id> "<reason>"
+ * The agent's side of the review page.
+ *   calque feedback                                   list the notes waiting for a reply
+ *   calque feedback wait [--timeout <seconds>]        the same, but first wait until there are some
+ *   calque feedback reply <design> <id> "<text>" [--commit <sha>]
+ *   calque feedback wontfix <design> <id> "<reason>"
  */
 
-const USAGE = 'Usage: calque feedback [list | reply <style> <id> "<text>" [--commit <sha>] | wontfix <style> <id> "<reason>"]';
+const USAGE =
+  'Usage: calque feedback [list | wait [--timeout <seconds>] | reply <design> <id> "<text>" [--commit <sha>] | wontfix <design> <id> "<reason>"]';
 
 const mm = (v: number) => (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "");
 const pt = (p: number[]) => p.map(mm).join(", ");
 
 function describeNote(stylesDir: string, style: string, n: Note): string {
   const t = n.target;
+  // On a garment view the first position is in the garment's own mm; a plain drawing has only its sheet.
   const where =
-    t.kind === "point"
-      ? `point at (${pt(t.at)}) garment mm, sheet (${pt(t.sheetAt)})`
-      : `box (${pt(t.box)}) garment mm, sheet (${pt(t.sheetBox)})`;
+    t.view === "sheet"
+      ? t.kind === "point"
+        ? `point at (${pt(t.sheetAt)}) on the sheet`
+        : `box (${pt(t.sheetBox)}) on the sheet`
+      : t.kind === "point"
+        ? `point at (${pt(t.at)}) garment mm, sheet (${pt(t.sheetAt)})`
+        : `box (${pt(t.box)}) garment mm, sheet (${pt(t.sheetBox)})`;
   const lines = [
     `### ${style} ${n.id} (round ${n.round})`,
-    `- ${t.view} view: ${t.parts.length ? t.parts.join(", ") : "no named part"}`,
+    `- ${t.view === "sheet" ? "drawing" : `${t.view} view`}: ${t.parts.length ? t.parts.join(", ") : "no named part"}`,
     `- ${where}`,
     "",
     n.text || "(no text)",
@@ -51,7 +58,53 @@ function list(stylesDir: string, io: CliIO): number {
   return broken ? 1 : 0;
 }
 
+/** True when any design has a note waiting. An unreadable file counts, so `wait` stops and reports it. */
+function anyWaiting(stylesDir: string): boolean {
+  return listStyles(stylesDir).some((style) => {
+    try {
+      return pending(readFeedback(resolveStyle(stylesDir, style)!)).length > 0;
+    } catch (e) {
+      if (e instanceof CorruptFeedbackError) return true;
+      throw e;
+    }
+  });
+}
+
+/**
+ * Wait until notes have been sent, then list them. An agent runs this in the background and is
+ * woken when the user presses Send, so nobody has to say "check feedback". Exits 3 on a timeout.
+ */
+export async function runFeedbackWait(args: string[], io: CliIO = consoleIO, stylesDir: string, everyMs = 300): Promise<number> {
+  const ti = args.indexOf("--timeout");
+  const seconds = ti >= 0 ? Number(args[ti + 1]) : undefined;
+  if (args.length !== (ti >= 0 ? 2 : 0) || (seconds !== undefined && !(seconds > 0))) {
+    io.error(USAGE);
+    return 2;
+  }
+  const until = seconds === undefined ? Infinity : Date.now() + seconds * 1000;
+  while (!anyWaiting(stylesDir)) {
+    if (Date.now() >= until) {
+      io.log("No notes waiting.");
+      return 3;
+    }
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+  return list(stylesDir, io);
+}
+
 export function runFeedbackCli(args: string[], io: CliIO = consoleIO, stylesDir: string): number {
+  // --commit <sha> may come anywhere after the command.
+  args = [...args];
+  let commit: string | undefined;
+  const ci = args.indexOf("--commit");
+  if (ci >= 0) {
+    commit = args[ci + 1];
+    args.splice(ci, 2);
+    if (!commit) {
+      io.error(USAGE);
+      return 2;
+    }
+  }
   const [cmd = "list", style, id, text, ...rest] = args;
   try {
     if (cmd === "list") return list(stylesDir, io);
@@ -59,17 +112,15 @@ export function runFeedbackCli(args: string[], io: CliIO = consoleIO, stylesDir:
       io.error(USAGE);
       return 2;
     }
-    if (!style || !id || !text) {
+    if (!style || !id || !text || rest.length) {
       io.error(USAGE);
       return 2;
     }
     const dir = resolveStyle(stylesDir, style);
     if (!dir) {
-      io.error(`No style ${style}. Styles: ${listStyles(stylesDir).join(", ")}`);
+      io.error(`No design ${style}. Designs: ${listStyles(stylesDir).join(", ")}`);
       return 2;
     }
-    const ci = rest.indexOf("--commit");
-    const commit = ci >= 0 ? rest[ci + 1] : undefined;
     updateFeedback(dir, (f) => reply(f, id, { text, commit, wontfix: cmd === "wontfix" }, new Date().toISOString()));
     io.log(`${cmd === "wontfix" ? "Declined" : "Answered"} ${style} ${id}.`);
     return 0;

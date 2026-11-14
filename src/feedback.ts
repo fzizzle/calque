@@ -9,10 +9,20 @@ const VecSchema = z.tuple([z.number(), z.number()]);
 const RectSchema = z
   .tuple([z.number(), z.number(), z.number(), z.number()])
   .refine(([x1, y1, x2, y2]) => x1 <= x2 && y1 <= y2, "rect corners must be ordered x1<=x2, y1<=y2");
-const ViewSchema = z.enum(["front", "back"]);
+/** `front` and `back` are a garment's views, as toile draws them. `sheet` is a drawing with no views: the whole sheet. */
+const ViewSchema = z.enum(["front", "back", "sheet"]);
+const SizeSchema = z.tuple([z.number().positive(), z.number().positive()]);
 
 const TargetSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("point"), view: ViewSchema, parts: z.array(z.string()), at: VecSchema, sheetAt: VecSchema }),
+  z.object({
+    kind: z.literal("point"),
+    view: ViewSchema,
+    parts: z.array(z.string()),
+    at: VecSchema,
+    sheetAt: VecSchema,
+    /** The click area round the point, in sheet units. Left out on an A3 sheet in mm, where it is 28 × 20. */
+    size: SizeSchema.optional(),
+  }),
   z.object({ kind: z.literal("box"), view: ViewSchema, parts: z.array(z.string()), box: RectSchema, sheetBox: RectSchema }),
 ]);
 
@@ -27,7 +37,10 @@ const ThreadEntrySchema = z.object({
 
 const NoteSchema = z.object({
   id: z.string().regex(/^n\d+$/),
+  /** The round the note is out in, or null while it is a draft. */
   round: z.number().int().positive().nullable(),
+  /** Every round the note went out in, oldest first. A reopened note stays in its earlier rounds. */
+  rounds: z.array(z.number().int().positive()),
   status: StatusSchema,
   target: TargetSchema,
   text: z.string(),
@@ -38,10 +51,23 @@ const NoteSchema = z.object({
 const RoundSchema = z.object({ n: z.number().int().positive(), sentAt: z.string(), sketchSnapshot: z.string() });
 
 export const feedbackSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   rounds: z.array(RoundSchema),
   notes: z.array(NoteSchema),
 });
+
+/** Version 1 had no `rounds` on a note. Its one known round becomes the history. */
+function upgrade(json: unknown): unknown {
+  if (typeof json !== "object" || json === null || (json as { version?: unknown }).version !== 1) return json;
+  const old = json as { notes?: unknown };
+  if (!Array.isArray(old.notes)) return json;
+  const notes = old.notes.map((n: unknown) => {
+    if (typeof n !== "object" || n === null || "rounds" in n) return n;
+    const round = (n as { round?: unknown }).round;
+    return { ...n, rounds: typeof round === "number" ? [round] : [] };
+  });
+  return { ...old, version: 2, notes };
+}
 
 export type Vec = [number, number];
 export type Rect = [number, number, number, number];
@@ -65,11 +91,11 @@ export class FeedbackError extends Error {
 }
 
 export function emptyFeedback(): FeedbackFile {
-  return { version: 1, rounds: [], notes: [] };
+  return { version: 2, rounds: [], notes: [] };
 }
 
 export function parseFeedback(json: unknown): FeedbackFile {
-  const r = feedbackSchema.safeParse(json);
+  const r = feedbackSchema.safeParse(upgrade(json));
   if (!r.success) throw new FeedbackError("invalid", z.prettifyError(r.error));
   return r.data;
 }
@@ -92,7 +118,7 @@ function withNote(f: FeedbackFile, id: string, fn: (n: Note) => Note): FeedbackF
 
 export function addNote(f: FeedbackFile, n: { target: Target; text: string }): { file: FeedbackFile; note: Note } {
   const max = f.notes.reduce((m, x) => Math.max(m, Number(x.id.slice(1))), 0);
-  const note: Note = { id: `n${max + 1}`, round: null, status: "draft", target: n.target, text: n.text, images: [], thread: [] };
+  const note: Note = { id: `n${max + 1}`, round: null, rounds: [], status: "draft", target: n.target, text: n.text, images: [], thread: [] };
   return { file: { ...f, notes: [...f.notes, note] }, note };
 }
 
@@ -116,11 +142,12 @@ export function deleteDraft(f: FeedbackFile, id: string): FeedbackFile {
   return { ...f, notes: f.notes.filter((n) => n.id !== id) };
 }
 
-export function sendDrafts(f: FeedbackFile, now: string): { file: FeedbackFile; round: Round } {
+/** `ext` is the drawing's file type, so the round's snapshot keeps it. */
+export function sendDrafts(f: FeedbackFile, now: string, ext = "svg"): { file: FeedbackFile; round: Round } {
   if (!f.notes.some((n) => n.status === "draft")) throw new FeedbackError("empty", "Nothing to send.");
   const n = f.rounds.reduce((m, r) => Math.max(m, r.n), 0) + 1;
-  const round: Round = { n, sentAt: now, sketchSnapshot: `feedback/round-${n}.svg` };
-  const notes = f.notes.map((x) => (x.status === "draft" ? { ...x, status: "sent" as const, round: n } : x));
+  const round: Round = { n, sentAt: now, sketchSnapshot: `feedback/round-${n}.${ext}` };
+  const notes = f.notes.map((x) => (x.status === "draft" ? { ...x, status: "sent" as const, round: n, rounds: [...x.rounds, n] } : x));
   return { file: { ...f, rounds: [...f.rounds, round], notes }, round };
 }
 
@@ -150,6 +177,11 @@ export function reply(
   if (!r.text.trim()) throw new FeedbackError("invalid", "A reply needs text.");
   const entry: ThreadEntry = { by: "claude", at: now, text: r.text, ...(r.commit ? { commit: r.commit } : {}) };
   return withNote(f, id, (n) => ({ ...n, status: r.wontfix ? "wontfix" : "answered", thread: [...n.thread, entry] }));
+}
+
+/** The notes that went out in a round, whatever has happened to them since. */
+export function notesInRound(f: FeedbackFile, round: number): Note[] {
+  return f.notes.filter((n) => n.rounds.includes(round));
 }
 
 export function pending(f: FeedbackFile): Note[] {

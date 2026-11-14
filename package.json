@@ -1,9 +1,21 @@
 {
   "name": "calque",
   "version": "0.1.0",
+  "description": "Mark up a drawing and turn your marks into a report an agent can act on.",
   "private": true,
   "type": "module",
-  "bin": { "calque": "bin/calque.mjs" },
+  "bin": {
+    "calque": "bin/calque.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "assets",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.page.json",
@@ -18,6 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "playwright-core": "^1.65.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
   }

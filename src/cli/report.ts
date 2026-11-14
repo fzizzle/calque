@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { consoleIO, type CliIO } from "./io";
+import { DrawingError } from "../drawing";
 import { buildReport, ReportError } from "../report";
 import { CorruptFeedbackError, listStyles, resolveStyle } from "../store";
 
@@ -37,7 +38,7 @@ export function runReportCli(
   }
   const all = listStyles(dirs.styles);
   if (style && !all.includes(style)) {
-    io.error(`No style ${style}. Styles: ${all.join(", ")}`);
+    io.error(`No design ${style}. Designs: ${all.join(", ")}`);
     return 2;
   }
   let failed = false;
@@ -49,7 +50,7 @@ export function runReportCli(
       writeFileSync(path, html);
       io.log(`${s}: ${path}`);
     } catch (e) {
-      if (!(e instanceof ReportError || e instanceof CorruptFeedbackError)) throw e;
+      if (!(e instanceof ReportError || e instanceof CorruptFeedbackError || e instanceof DrawingError)) throw e;
       io.error(`${s}: ${e.message}`);
       failed = true;
     }
