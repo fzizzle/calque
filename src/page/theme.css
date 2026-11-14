@@ -223,6 +223,22 @@
   background: var(--hover);
 }
 
+/* An outlined button that is only an icon; its name is in title and aria-label. */
+.btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.btn-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* A group of options: a recessed well, the chosen one a raised key. */
 .well {
   display: flex;

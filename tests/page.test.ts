@@ -197,15 +197,16 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await open("tee");
     const at = await onFront(0.5, 0.5);
     await page.mouse.move(at.x, at.y);
-    expect(await page.locator("#zoomFit").textContent()).toBe("Fit");
+    const zoomShown = () => page.locator("#zoomFit .zoom-pct").textContent();
+    expect(await zoomShown()).toBe(""); // at fit: the fit icon, no number
     await page.mouse.wheel(0, -300);
-    await expect.poll(() => page.locator("#zoomFit").textContent()).not.toBe("Fit");
+    await expect.poll(zoomShown).toMatch(/^\d+%$/);
     // The spot under the cursor stays put.
     const after = await onFront(0.5, 0.5);
     expect(Math.abs(after.x - at.x)).toBeLessThan(3);
     expect(Math.abs(after.y - at.y)).toBeLessThan(3);
     await page.mouse.wheel(0, 2000);
-    await expect.poll(() => page.locator("#zoomFit").textContent()).toBe("Fit");
+    await expect.poll(zoomShown).toBe("");
   }, 30000);
 
   it("Ctrl+Z takes back the last pin or delete", async () => {
@@ -287,7 +288,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
   it("the report leads back to the design it came from", async () => {
     // "tee" is not the first design, so landing on it shows the link carried its name.
     await page.goto(`${base}/api/styles/tee/report`);
-    await page.click("text=Back to the drawing");
+    await page.getByRole("link", { name: "Back to the drawing" }).click();
     await page.waitForSelector("#sheet svg");
     await expect.poll(() => page.locator("#styleName").textContent()).toBe("tee");
     expect(new URL(page.url()).search).toBe("");

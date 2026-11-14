@@ -30,13 +30,11 @@
       </button>
       <div class="toolbar" role="toolbar" aria-label="Tools">
         <div class="well">
-          <button type="button" class="tool" id="toolPin" aria-pressed="true" title="Pin a note (P)">
+          <button type="button" class="tool" id="toolPin" aria-pressed="true" title="Pin a note (P)" aria-label="Pin a note">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg>
-            <span class="tool-word">Pin</span>
           </button>
-          <button type="button" class="tool" id="toolHand" aria-pressed="false" title="Pan (H, or hold Space, or drag with the middle button)">
+          <button type="button" class="tool" id="toolHand" aria-pressed="false" title="Pan (H, or hold Space, or drag with the middle button)" aria-label="Pan">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0" /><path d="M14 10V4a2 2 0 0 0-4 0v2" /><path d="M10 10.5V6a2 2 0 0 0-4 0v8" /><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15" /></svg>
-            <span class="tool-word">Pan</span>
           </button>
         </div>
         <div class="well">
@@ -48,17 +46,19 @@
           </button>
         </div>
         <div class="well">
-          <button type="button" class="tool" id="toolMarks" aria-pressed="false" title="Hide annotations (A)">
+          <button type="button" class="tool" id="toolMarks" aria-pressed="false" title="Hide annotations (A)" aria-label="Hide annotations">
             <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12" /><circle cx="12" cy="12" r="3" /></svg>
             <svg class="eye-shut" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.1A9.7 9.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.8 3.6M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
-            <span class="tool-word">Hide annotations</span>
           </button>
         </div>
         <div class="well zoom">
           <button type="button" class="tool" id="zoomOut" title="Zoom out (−, or scroll down)" aria-label="Zoom out">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" /></svg>
           </button>
-          <button type="button" class="tool zoom-level" id="zoomFit" title="Fit to window (0)">Fit</button>
+          <button type="button" class="tool zoom-level" id="zoomFit" title="Fit to window (0)" aria-label="Fit to window">
+            <svg class="fit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" /></svg>
+            <span class="zoom-pct"></span>
+          </button>
           <button type="button" class="tool" id="zoomIn" title="Zoom in (+, or scroll up)" aria-label="Zoom in">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" /></svg>
           </button>

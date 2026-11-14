@@ -261,8 +261,8 @@ export function renderReport(input: ReportInput): string {
 </head>
 <body class="mat-surface">
 <nav class="rp-bar vellum"><span class="rp-brand">${LOGO}<span class="head-style">calque</span></span>${
-    input.backHref ? `<a class="btn" href="${esc(input.backHref)}">Back to the drawing</a>` : ""
-  }<button class="btn" type="button" onclick="print()">Print or save as PDF</button></nav>
+    input.backHref ? `<a class="btn btn-icon" href="${esc(input.backHref)}" title="Back to the drawing" aria-label="Back to the drawing">${ICON_BACK}</a>` : ""
+  }<button class="btn btn-icon" type="button" onclick="print()" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
 <article class="rp-page">
 <header class="rp-head"><div><h1>${esc(style)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
 <section class="rp-overview">${sheet}</section>
@@ -293,6 +293,8 @@ export function buildReport(styleDir: string, style: string, opts: { round?: num
   return renderReport({ style, feedback, sketchSvg: sheetSvg(drawing), round: opts.round, image, now: opts.now, backHref: opts.backHref, look: opts.look });
 }
 
+const ICON_BACK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;
+const ICON_PRINT = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>`;
 const LOGO = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#F3EEE4"/><rect x="11" y="10" width="30" height="38" rx="2.5" fill="none" stroke="#1C1C1C" stroke-width="2.4"/><rect x="23" y="17" width="30" height="38" rx="2.5" fill="#F3EEE4" fill-opacity="0.82" stroke="#1C1C1C" stroke-width="2.4"/><circle class="ring" cx="38" cy="36" r="9.5" fill="none" stroke-width="1.6" stroke-dasharray="2.5 2.2"/><circle class="dot" cx="38" cy="36" r="4.2"/></svg>`;
 
 // The report shares the page's look (theme.css): the mat, a vellum bar, and the report itself as a
@@ -320,7 +322,7 @@ p{margin:0}
 .rp-bar{position:sticky;top:14px;z-index:2;display:flex;align-items:center;gap:8px;max-width:1040px;height:56px;margin:14px auto 0;padding:0 10px 0 14px}
 .rp-brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:var(--t-head)}
 .rp-brand .brand-mark{width:28px;height:28px}
-.rp-bar .btn{height:32px;padding:0 12px;font-size:var(--t-ui)}
+.rp-bar .btn-icon{width:36px;height:36px}
 
 .rp-page{color-scheme:light;max-width:1000px;margin:26px auto 0;padding:56px 64px 64px;background:var(--paper);color:var(--ink);box-shadow:var(--shadow-paper),0 30px 60px -30px rgb(20 26 32/.25)}
 .rp-head{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:32px;align-items:end;padding-bottom:28px;border-bottom:1.5px solid var(--ink)}
@@ -386,8 +388,7 @@ var(--tick) right bottom/9px 1px no-repeat,var(--tick) right bottom/1px 9px no-r
 @media (max-width:760px){
   :root{--t-title:40px}
   body{padding:0 8px 40px}
-  .rp-bar{top:8px;gap:6px;margin-top:8px;padding:0 8px}
-  .rp-bar .btn{padding:0 8px;font-size:var(--t-small)}
+  .rp-bar{top:8px;margin-top:8px}
   .rp-page{padding:28px 20px 32px}
   .rp-head{grid-template-columns:1fr;gap:20px}
   .rp-note{grid-template-columns:28px minmax(0,1fr);gap:16px 12px}

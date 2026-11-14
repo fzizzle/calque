@@ -226,6 +226,11 @@ textarea {
   color: var(--ink);
 }
 
+.zoom-level.is-zoomed .fit-icon,
+.zoom-pct:empty {
+  display: none;
+}
+
 #toolMarks .eye-shut,
 #toolMarks[aria-pressed="true"] .eye-open {
   display: none;
@@ -846,10 +851,6 @@ textarea {
   .toolbar {
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .tool-word {
-    display: none;
   }
 
   .table {

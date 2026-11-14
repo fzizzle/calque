@@ -346,7 +346,10 @@ export function layout(at) {
   s.scrollTop += after.top + fy * after.height - p.y;
   ui.zoomOut.disabled = state.zoom <= 1;
   ui.zoomIn.disabled = state.zoom >= ZOOM_MAX;
-  ui.zoomFit.textContent = state.zoom <= 1 ? "Fit" : `${Math.round(state.zoom * 100)}%`;
+  // At fit the button shows the fit icon; zoomed in, how far.
+  const zoomed = state.zoom > 1;
+  ui.zoomFit.classList.toggle("is-zoomed", zoomed);
+  /** @type {HTMLElement} */ (ui.zoomFit.querySelector(".zoom-pct")).textContent = zoomed ? `${Math.round(state.zoom * 100)}%` : "";
   drawOverlay();
 }
 
