@@ -278,6 +278,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await root.getAttribute("data-theme")).toBe("dark");
 
     const [report] = await Promise.all([page.waitForEvent("popup"), page.click("#report")]);
+    await report.waitForURL(/\/report/);
     await report.waitForLoadState();
     expect(new URL(report.url()).searchParams.get("colour")).toBe("green");
     expect(await report.locator("html").getAttribute("data-tint")).toBe("green");
