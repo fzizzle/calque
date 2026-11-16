@@ -12,6 +12,7 @@ import {
   placeTarget,
   placedRect,
   clickRect,
+  CLICK_AREA,
   clickSize,
   noteRect,
   shotRegion,
@@ -73,7 +74,6 @@ export const state = {
   /** @type {SVGSVGElement|null} */ svg: null,
   pinnable: false,
   /** The drawing has no front or back view: notes go on the sheet itself, in its own units. */ sheetMode: false,
-  /** The click area for this sheet when it isn't the A3 default. @type {[number, number]|undefined} */ clickSize: undefined,
   zoom: 1,
   /** The toolbar tool: pin notes, or pan the drawing. @type {"pin"|"hand"} */ tool: "pin",
   /** Space is held: pan for now, whatever the tool. */ spaceHeld: false,
@@ -176,7 +176,6 @@ export function showSketch(svgText) {
   sheetGen++;
   buildThumbSource(drawing);
   state.sheetMode = !svg.querySelector("#front, #back");
-  state.clickSize = clickSize(svg.viewBox.baseVal?.width ?? 0);
   state.pinnable = state.mode === "now";
   ui.sheet.classList.toggle("is-locked", !state.pinnable);
   setMatMessage(state.mode === "now" ? (state.moving ? moveMessage(state.moving) : "") : `Round ${state.mode}, as sent. Switch to Now to add notes.`);
@@ -237,7 +236,7 @@ function thumbEl(n) {
  */
 async function shotPng(target) {
   if (!state.svg) return null;
-  const [x, y, w, hgt] = shotRegion(target);
+  const [x, y, w, hgt] = shotRegion(target, clickSize(state.svg.viewBox.baseVal?.width ?? 0) ?? CLICK_AREA);
   const scale = Math.min(SHOT_PX, SHOT_MAX / w, SHOT_MAX / hgt);
   const pw = Math.round(w * scale);
   const ph = Math.round(hgt * scale);
@@ -352,6 +351,7 @@ export function layout(at) {
   ui.zoomFit.classList.toggle("is-zoomed", zoomed);
   /** @type {HTMLElement} */ (ui.zoomFit.querySelector(".zoom-pct")).textContent = zoomed ? `${Math.round(state.zoom * 100)}%` : "";
   drawOverlay();
+  scheduleHover();
 }
 
 /** @param {number} z @param {{x:number,y:number}} [at] client px to zoom around */
@@ -449,13 +449,18 @@ function toLocal(el, x, y) {
   return [r2(p.x), r2(p.y)];
 }
 
+/** The area a click captures now, in sheet units: it shrinks as you zoom in, so it stays the same size on screen. */
+function clickNow() {
+  return clickSize(state.svg?.viewBox.baseVal?.width ?? 0, state.zoom);
+}
+
 /** @param {number} x @param {number} y @returns {Target|null} */
 function pointTarget(x, y) {
   // A plain drawing can be pinned anywhere; a garment only on one of its views.
   const hit = partAt(x, y) ?? (state.sheetMode ? { view: /** @type {const} */ ("sheet"), parts: [] } : null);
   if (!hit || !state.svg) return null;
   const view = /** @type {Element} */ (viewEl(hit.view));
-  const size = state.clickSize;
+  const size = clickNow();
   return { kind: "point", view: hit.view, parts: hit.parts, at: toLocal(view, x, y), sheetAt: toLocal(state.svg, x, y), ...(size ? { size } : {}) };
 }
 
@@ -1353,7 +1358,7 @@ function updateHover() {
   ui.sheet.classList.toggle("is-over-garment", over);
   if (!over || !svg || !p) return;
   const at = apply(invert(ctm(svg)), p);
-  const [x1, y1, x2, y2] = clickRect(at.x, at.y, state.clickSize);
+  const [x1, y1, x2, y2] = clickRect(at.x, at.y, clickNow());
   const k = 1 / ctm(svg).a;
   svg.append(
     svgEl("rect", {

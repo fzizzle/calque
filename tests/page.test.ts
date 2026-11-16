@@ -197,6 +197,18 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(report).toContain('viewBox="0 0 800 600"');
   }, 30000);
 
+  it("zoomed in, a click captures a smaller area", async () => {
+    await open("tee");
+    await page.click("#zoomIn");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    const target = readFeedback(join(root, "tee")).notes[0].target;
+    if (target.kind !== "point") throw new Error("expected a point");
+    expect(target.size?.[0]).toBeCloseTo(18.67, 1);
+    expect(target.size?.[1]).toBeCloseTo(13.33, 1);
+  }, 30000);
+
   it("Delete removes the note picked on the drawing, and Undo puts it back", async () => {
     await open("tee");
     const at = await onFront(0.5, 0.5);

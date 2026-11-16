@@ -113,6 +113,10 @@ describe("any drawing", () => {
     expect(partLabel({ kind: "box", view: "sheet", parts: [], box: [0, 0, 10, 10], sheetBox: [0, 0, 10, 10] })).toBe("Area on the drawing");
     expect(locationLabel(onSheet)).toBe("at 400, 300");
     expect(clickSize(420)).toBeUndefined();
+    expect(clickSize(420, 1)).toBeUndefined();
+    expect(clickSize(420, 0.5)).toBeUndefined();
+    expect(clickSize(420, 4)).toEqual([7, 5]);
+    expect(clickSize(840, 2)).toEqual([28, 20]);
     expect(clickSize(840)).toEqual([56, 40]);
     expect(clickRect(100, 100, [56, 40])).toEqual([72, 80, 128, 120]);
     expect(noteRect(onSheet)).toEqual([400 - 53.33 / 2, 300 - 38.1 / 2, 400 + 53.33 / 2, 300 + 38.1 / 2]);
