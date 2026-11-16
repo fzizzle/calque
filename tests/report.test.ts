@@ -144,6 +144,27 @@ describe("renderReport", () => {
     expect(() => render({ sketchSvg: "nope" })).toThrow(ReportError);
     expect(() => render({ sketchSvg: "<svg></svg>" })).toThrow(ReportError);
   });
+
+  it("shows a replied note as sent and now, embedding each round's drawing once", () => {
+    const two: FeedbackFile = {
+      ...feedback,
+      notes: [feedback.notes[0], { ...feedback.notes[0], id: "n4", text: "and here" }, feedback.notes[1]],
+    };
+    const html = render({ feedback: two, snapshot: (r) => (r === 1 ? SKETCH : null) });
+    expect(html.match(/data:image\/svg\+xml;base64,/g)).toHaveLength(1);
+    expect(html).toContain('<image id="rp-round-1" x="0" y="0" width="420" height="297"');
+    expect(html.match(/<use href="#rp-round-1"\/>/g)).toHaveLength(2);
+    expect(html.match(/As sent, round 1/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Close-up of note 1 as sent in round 1"');
+    // the draft has no reply: one close-up, no label
+    expect(html.split('id="note-2"')[1]).not.toContain("As sent");
+  });
+
+  it("shows only now when the round's drawing can't be had, and in a round's own report", () => {
+    expect(render({ snapshot: () => null })).not.toContain("As sent");
+    expect(render()).not.toContain("As sent");
+    expect(render({ round: 1, snapshot: () => SKETCH })).not.toContain("As sent");
+  });
 });
 
 describe("readLook", () => {
@@ -182,6 +203,7 @@ describe("buildReport and the report command", () => {
 
   it("uses the round's snapshot, and refuses a round that doesn't exist", () => {
     expect(buildReport(join(root, "styles", "polo"), "polo", { round: 1, now: NOW })).toContain('fill="#eee"');
+    expect(buildReport(join(root, "styles", "polo"), "polo", { now: NOW })).toContain("As sent, round 1");
     expect(() => buildReport(join(root, "styles", "polo"), "polo", { round: 2, now: NOW })).toThrow(ReportError);
   });
 
