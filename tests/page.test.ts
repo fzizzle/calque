@@ -42,7 +42,10 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
 
   beforeAll(async () => {
     browser = await chromium.launch({ executablePath: browserPath });
-  }, 30000);
+    // A cold browser's first page can take longer than a hook's default 10 s on a slow machine.
+    // Open it here, where there is time, so no test's setup has to wait for it.
+    await (await browser.newPage()).close();
+  }, 60000);
   afterAll(async () => {
     await browser?.close();
   });
@@ -65,15 +68,16 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     page.on("console", (m) => {
       if (/Content Security Policy/i.test(m.text()) && new URL(page.url()).pathname === "/") errors.push(m.text());
     });
-  });
+  }, 30000);
 
+  // A setup that failed part-way must not stop the rest from being cleared away, or it takes the next test with it.
   afterEach(async () => {
-    await page.close();
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
+    await page?.close();
+    server?.closeAllConnections();
+    if (server?.listening) await new Promise((r) => server.close(r));
     rmSync(root, { recursive: true, force: true });
     expect(errors).toEqual([]);
-  });
+  }, 30000);
 
   async function open(design: string): Promise<void> {
     await page.goto(base);
