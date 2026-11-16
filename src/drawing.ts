@@ -119,15 +119,26 @@ const cache = new Map<string, { mtimeMs: number; size: number; svg: string }>();
 const CACHE_MAX = 24;
 
 /**
- * Drop what could run code from an SVG: scripts and `on…` handlers. The sheet is put straight into
- * the page and the report, and a drawing may come from someone else.
+ * Drop the obvious ways a drawing could run code or go elsewhere: scripts, `foreignObject`, `on…`
+ * handlers, `javascript:` links and `<meta>` tags (a meta refresh in the report would leave it). This
+ * is a second line only, since a drawing may come from someone else and a text filter can be got
+ * round: the guard is the Content Security Policy on the page, the report and every file served.
  */
 export function withoutScripts(svg: string): string {
-  return svg
-    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
-    .replace(/<script\b[^>]*\/>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, "")
-    .replace(/\b(href|xlink:href)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
+  let out = svg;
+  // Again until nothing changes, so a tag split by another one can't be put back together.
+  for (let before = ""; before !== out; ) {
+    before = out;
+    out = out
+      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
+      .replace(/<script\b[^>]*\/>/gi, "")
+      .replace(/<foreignObject\b[\s\S]*?<\/foreignObject\s*>/gi, "")
+      .replace(/<foreignObject\b[^>]*\/>/gi, "")
+      .replace(/<meta\b[^>]*>/gi, "")
+      .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, "")
+      .replace(/\b(href|xlink:href)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
+  }
+  return out;
 }
 
 /** The drawing as an SVG sheet. */

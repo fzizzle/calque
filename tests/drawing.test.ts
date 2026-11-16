@@ -10,7 +10,7 @@ import { addNote, emptyFeedback, notesInRound, parseFeedback, reopen, reply, sen
 import { clickRect, clickSize, locationLabel, noteRect, partLabel } from "../src/page/geometry.js";
 import { buildReport } from "../src/report";
 import { createReviewServer } from "../src/server";
-import { listStyles, readFeedback, updateFeedback } from "../src/store";
+import { listDesigns, readFeedback, updateFeedback } from "../src/store";
 import { png } from "./helpers";
 
 const NOW = "2026-11-14T10:00:00.000Z";
@@ -31,7 +31,7 @@ beforeEach(async () => {
   const pageDir = join(root, ".page");
   mkdirSync(pageDir);
   writeFileSync(join(pageDir, "index.html"), "<!doctype html>");
-  server = createReviewServer({ stylesDir: root, pageDir, now: () => NOW });
+  server = createReviewServer({ designsDir: root, pageDir, now: () => NOW });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -50,7 +50,7 @@ const json = (method: string, body?: unknown): RequestInit => ({
 
 describe("any drawing", () => {
   it("a design is a folder with a drawing of any supported kind", () => {
-    expect(listStyles(root)).toEqual(["photo", "plain"]);
+    expect(listDesigns(root)).toEqual(["photo", "plain"]);
     expect(findDrawing(join(root, "photo"))).toMatchObject({ name: "board.png", kind: "image", ext: "png" });
     writeFileSync(join(root, "photo", "sketch.svg"), "<svg/>");
     expect(findDrawing(join(root, "photo"))?.name).toBe("sketch.svg");
@@ -70,7 +70,7 @@ describe("any drawing", () => {
   });
 
   it("serves an image as an SVG sheet of its own size", async () => {
-    const r = await fetch(`${base}/api/styles/photo/sketch.svg`);
+    const r = await fetch(`${base}/api/designs/photo/drawing.svg`);
     expect(r.headers.get("content-type")).toContain("image/svg+xml");
     const svg = await r.text();
     expect(svg).toContain('viewBox="0 0 800 600"');
@@ -80,18 +80,23 @@ describe("any drawing", () => {
   it("drops scripts and handlers from a drawing", () => {
     const svg = withoutScripts('<svg onload="x()"><script>alert(1)</script><a href="javascript:x()"><rect class="a" onclick=\'y()\'/></a></svg>');
     expect(svg).toBe('<svg><a ><rect class="a"/></a></svg>');
+    const fo = withoutScripts('<svg><foreignObject width="1" height="1"><iframe srcdoc="x"></iframe></foreignObject><rect/></svg>');
+    expect(fo).toBe("<svg><rect/></svg>");
+    // A meta refresh breaks out of <svg> once the report pastes the drawing into HTML.
+    const meta = withoutScripts('<svg><META http-equiv="refresh" content="0;url=/x"/><me<meta>ta http-equiv="refresh"><rect/></svg>');
+    expect(meta).toBe("<svg><rect/></svg>");
     writeFileSync(join(root, "plain", "drawing.svg"), '<svg viewBox="0 0 1 1"><script>alert(1)</script></svg>');
     expect(sheetSvg(findDrawing(join(root, "plain"))!)).not.toContain("script");
   });
 
   it("a round of an image keeps the image, and shows it as it was sent", async () => {
-    await fetch(`${base}/api/styles/photo/notes`, json("POST", { target: onSheet, text: "logo too small" }));
-    const round = (await (await fetch(`${base}/api/styles/photo/send`, json("POST"))).json()) as { sketchSnapshot: string };
+    await fetch(`${base}/api/designs/photo/notes`, json("POST", { target: onSheet, text: "logo too small" }));
+    const round = (await (await fetch(`${base}/api/designs/photo/send`, json("POST"))).json()) as { sketchSnapshot: string };
     expect(round.sketchSnapshot).toBe("feedback/round-1.png");
     writeFileSync(join(root, "photo", "board.png"), png(400, 300));
-    expect(await (await fetch(`${base}/api/styles/photo/sketch.svg`)).text()).toContain('viewBox="0 0 400 300"');
-    expect(await (await fetch(`${base}/api/styles/photo/sketch.svg?round=1`)).text()).toContain('viewBox="0 0 800 600"');
-    expect((await fetch(`${base}/api/styles/photo/sketch.svg?round=7`)).status).toBe(404);
+    expect(await (await fetch(`${base}/api/designs/photo/drawing.svg`)).text()).toContain('viewBox="0 0 400 300"');
+    expect(await (await fetch(`${base}/api/designs/photo/drawing.svg?round=1`)).text()).toContain('viewBox="0 0 800 600"');
+    expect((await fetch(`${base}/api/designs/photo/drawing.svg?round=7`)).status).toBe(404);
   });
 
   it("reports a note on a plain drawing, sized to its sheet", () => {
@@ -111,6 +116,10 @@ describe("any drawing", () => {
     expect(partLabel({ kind: "box", view: "sheet", parts: [], box: [0, 0, 10, 10], sheetBox: [0, 0, 10, 10] })).toBe("Area on the drawing");
     expect(locationLabel(onSheet)).toBe("at 400, 300");
     expect(clickSize(420)).toBeUndefined();
+    expect(clickSize(420, 1)).toBeUndefined();
+    expect(clickSize(420, 0.5)).toBeUndefined();
+    expect(clickSize(420, 4)).toEqual([7, 5]);
+    expect(clickSize(840, 2)).toEqual([28, 20]);
     expect(clickSize(840)).toEqual([56, 40]);
     expect(clickRect(100, 100, [56, 40])).toEqual([72, 80, 128, 120]);
     expect(noteRect(onSheet)).toEqual([400 - 53.33 / 2, 300 - 38.1 / 2, 400 + 53.33 / 2, 300 + 38.1 / 2]);
@@ -154,10 +163,10 @@ describe("rounds keep their notes", () => {
   });
 
   it("a round is never recorded without its snapshot", async () => {
-    await fetch(`${base}/api/styles/plain/notes`, json("POST", { target: onSheet, text: "a" }));
+    await fetch(`${base}/api/designs/plain/notes`, json("POST", { target: onSheet, text: "a" }));
     rmSync(join(root, "plain", "drawing.svg"));
     writeFileSync(join(root, "plain", "other.txt"), "");
-    expect((await fetch(`${base}/api/styles/plain/send`, json("POST"))).ok).toBe(false);
+    expect((await fetch(`${base}/api/designs/plain/send`, json("POST"))).ok).toBe(false);
     expect(readFeedback(join(root, "plain")).rounds).toEqual([]);
     expect(readFeedback(join(root, "plain")).notes[0].status).toBe("draft");
   });
@@ -166,19 +175,19 @@ describe("rounds keep their notes", () => {
 describe("nothing left behind", () => {
   it("deleting a draft removes its images", async () => {
     const dir = join(root, "plain");
-    await fetch(`${base}/api/styles/plain/notes`, json("POST", { target: onSheet, text: "a" }));
-    await fetch(`${base}/api/styles/plain/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(2, 2) });
-    await fetch(`${base}/api/styles/plain/notes/n1/area`, { method: "POST", headers: { "content-type": "image/png" }, body: png(2, 2) });
+    await fetch(`${base}/api/designs/plain/notes`, json("POST", { target: onSheet, text: "a" }));
+    await fetch(`${base}/api/designs/plain/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(2, 2) });
+    await fetch(`${base}/api/designs/plain/notes/n1/area`, { method: "POST", headers: { "content-type": "image/png" }, body: png(2, 2) });
     expect(readdirSync(join(dir, "feedback")).sort()).toEqual(["n1-1.png", "n1-area.png"]);
-    expect((await fetch(`${base}/api/styles/plain/notes/n1`, { method: "DELETE" })).status).toBe(204);
+    expect((await fetch(`${base}/api/designs/plain/notes/n1`, { method: "DELETE" })).status).toBe(204);
     expect(readdirSync(join(dir, "feedback"))).toEqual([]);
   });
 
   it("an image for a note that was already sent is refused and not saved", async () => {
     const dir = join(root, "plain");
-    await fetch(`${base}/api/styles/plain/notes`, json("POST", { target: onSheet, text: "a" }));
-    await fetch(`${base}/api/styles/plain/send`, json("POST"));
-    const r = await fetch(`${base}/api/styles/plain/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(2, 2) });
+    await fetch(`${base}/api/designs/plain/notes`, json("POST", { target: onSheet, text: "a" }));
+    await fetch(`${base}/api/designs/plain/send`, json("POST"));
+    const r = await fetch(`${base}/api/designs/plain/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(2, 2) });
     expect(r.status).toBe(409);
     expect(readdirSync(join(dir, "feedback"))).toEqual(["round-1.svg"]);
   });
@@ -187,10 +196,10 @@ describe("nothing left behind", () => {
 describe("live changes", () => {
   it("the events stream sends a stamp at once, and another when the notes change", async () => {
     const ctl = new AbortController();
-    const r = await fetch(`${base}/api/styles/plain/events`, { signal: ctl.signal });
+    const r = await fetch(`${base}/api/designs/plain/events`, { signal: ctl.signal });
     expect(r.headers.get("content-type")).toContain("text/event-stream");
     const reader = r.body!.getReader();
-    const next = async (): Promise<{ sketch: number; feedback: number }> => {
+    const next = async (): Promise<{ drawing: number; feedback: number }> => {
       for (;;) {
         const { value } = await reader.read();
         const line = new TextDecoder().decode(value).split("\n").find((l) => l.startsWith("data: "));
@@ -199,7 +208,7 @@ describe("live changes", () => {
     };
     expect((await next()).feedback).toBe(0);
     const started = Date.now();
-    await fetch(`${base}/api/styles/plain/notes`, json("POST", { target: onSheet, text: "a" }));
+    await fetch(`${base}/api/designs/plain/notes`, json("POST", { target: onSheet, text: "a" }));
     expect((await next()).feedback).toBeGreaterThan(0);
     expect(Date.now() - started).toBeLessThan(1000);
     ctl.abort();

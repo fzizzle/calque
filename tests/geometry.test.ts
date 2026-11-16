@@ -136,5 +136,10 @@ describe("note location and thumbnail", () => {
     expect(h).toBeCloseTo(24);
     const b = { kind: "box" as const, view: "front" as const, parts: [] as string[], box: [0, 0, 1, 1] as Rect, sheetBox: [0, 0, 100, 2] as Rect };
     expect(shotRegion(b)).toEqual([-10, -3, 120, 8]);
+    const fine = { ...p, size: [7, 5] as [number, number] };
+    // 7 × 5 round (100, 50), plus the margin, but never under 8 a side
+    const [fx, fy, fw, fh] = shotRegion(fine);
+    expect([fx, fy, fw, fh].map((v) => Math.round(v * 10) / 10)).toEqual([95.8, 46, 8.4, 8]);
+    expect(shotRegion(fine, [28, 20])).toEqual([86, 40, 28, 20]);
   });
 });

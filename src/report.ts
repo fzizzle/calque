@@ -1,14 +1,15 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sheetSvg } from "./drawing";
-import { notesInRound, type FeedbackFile, type Note, type Status } from "./feedback";
+import { isBlank, notesInRound, type FeedbackFile, type Note, type Status } from "./feedback";
 import { locationLabel, multiply, partLabel, placedRect, placeTarget } from "./page/geometry.js";
 import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } from "./store";
 
 /**
- * The review report: one self-contained HTML page for a style, laid out from the notes pinned on
- * its sketch. It holds the sheet with numbered marks, an index, and one entry per note with a
+ * The review report: one self-contained HTML page for a design, laid out from the notes pinned on
+ * its drawing. It holds the sheet with numbered marks, an index, and one entry per note with a
  * close-up, the note, its reference images and the conversation. It prints to PDF from a browser.
  */
 
@@ -65,8 +66,8 @@ function parseTransform(value: string): Matrix | null {
 }
 
 /**
- * Garment mm → sheet mm for each view group (`<g id="front">`, `<g id="back">`) in a sketch, read
- * from the transforms of the groups around it. A view is left out when it isn't in the sketch or
+ * Garment mm → sheet mm for each view group (`<g id="front">`, `<g id="back">`) in a drawing, read
+ * from the transforms of the groups around it. A view is left out when it isn't in the drawing or
  * its transforms can't be read; its notes then fall back to the sheet position they recorded.
  */
 export function viewMatrices(svg: string): Partial<Record<"front" | "back", Matrix>> {
@@ -93,9 +94,9 @@ export function viewMatrices(svg: string): Partial<Record<"front" | "back", Matr
 function splitSvg(svg: string): { viewBox: Rect; inner: string } {
   const open = /<svg\b[^>]*>/.exec(svg);
   const close = svg.lastIndexOf("</svg>");
-  if (!open || close < 0) throw new ReportError("The sketch is not an SVG.");
+  if (!open || close < 0) throw new ReportError("The drawing is not an SVG.");
   const vb = /\bviewBox="([^"]*)"/.exec(open[0])?.[1].split(/[\s,]+/).map(Number);
-  if (!vb || vb.length !== 4 || vb.some(Number.isNaN)) throw new ReportError("The sketch has no viewBox.");
+  if (!vb || vb.length !== 4 || vb.some(Number.isNaN)) throw new ReportError("The drawing has no viewBox.");
   return { viewBox: vb as Rect, inner: svg.slice(open.index + open[0].length, close) };
 }
 
@@ -109,41 +110,36 @@ const STATUS_WORD: Record<Status, string> = {
 
 const noteNo = (n: Note): string => n.id.slice(1);
 /** A note worth reporting: it says something, shows something, or has a conversation. */
-const hasContent = (n: Note): boolean => n.text.trim() !== "" || n.thread.length > 0 || n.images.some((p) => !isAreaShot(p));
+const hasContent = (n: Note): boolean => !isBlank(n);
 
 
 /**
- * Marks for one note, in sheet units: a dashed box for an area, and a numbered pin. `r` is the
- * pin's radius and `u` is a sheet unit that is 1 on an A3 sheet in mm, so line widths keep their look
- * on a sheet of any size.
+ * Marks for one note, in sheet units, as the page draws them: its area, a dot on the clicked
+ * spot, and a numbered badge on the area's top-right corner. `r` is the badge's radius and `u` is a
+ * sheet unit that is 1 on an A3 sheet in mm, so line widths keep their look on a sheet of any size.
  */
 function marks(n: Note, p: Placed, r: number, u: number): string {
   const cls = `rp-mark rp-${n.status}`;
-  let out = "";
-  let at = p.tip;
-  if (p.rect) {
-    const [x1, y1, x2, y2] = p.rect;
-    out += `<rect class="${cls} rp-box" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${dash(u)}/>`;
-    at = { x: x1, y: y1 };
-  }
-  if (!at) return out;
-  out += `<circle class="${cls} rp-pin" cx="${num(at.x)}" cy="${num(at.y)}" r="${num(r)}" stroke-width="${num(0.35 * u)}"/>`;
-  out += `<text class="rp-pin-no" x="${num(at.x)}" y="${num(at.y)}" font-size="${num(r * 0.87)}" dy="0.35em">${noteNo(n)}</text>`;
+  const [x1, y1, x2, y2] = placedRect(n.target, p);
+  const settled = n.status === "done" || n.status === "wontfix";
+  let out = `<rect class="${cls} rp-box" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${settled ? dash(u) : `stroke-width="${num(0.45 * u)}"`}/>`;
+  if (p.tip) out += `<circle class="${cls} rp-dot" cx="${num(p.tip.x)}" cy="${num(p.tip.y)}" r="${num(0.9 * u)}" stroke-width="${num(0.35 * u)}"/>`;
+  out += `<circle class="${cls} rp-pin" cx="${num(x2)}" cy="${num(y1)}" r="${num(r)}" stroke-width="${num(0.35 * u)}"/>`;
+  out += `<text class="rp-pin-no rp-${n.status}" x="${num(x2)}" y="${num(y1)}" font-size="${num(r * 0.87)}" dy="0.35em">${noteNo(n)}</text>`;
   return out;
 }
 
 const dash = (u: number): string => `stroke-width="${num(0.45 * u)}" stroke-dasharray="${num(1.6 * u)} ${num(1.1 * u)}"`;
 
-function closeUp(n: Note, p: Placed, u: number): string {
+/** A close-up of the note's area. `from` crops an embedded round's drawing instead of the current sheet. */
+function closeUp(n: Note, p: Placed, u: number, from?: { href: string; label: string }): string {
   const [x1, y1, x2, y2] = placedRect(n.target, p);
   const w = Math.max(8, (x2 - x1) * 1.3);
   const h = Math.max(8, (y2 - y1) * 1.3);
   const box = `${num((x1 + x2) / 2 - w / 2)} ${num((y1 + y2) / 2 - h / 2)} ${num(w)} ${num(h)}`;
   const spot = p.tip ? `<circle class="rp-spot" cx="${num(p.tip.x)}" cy="${num(p.tip.y)}" r="${num(h * 0.03)}" stroke-width="${num(0.35 * u)}"/>` : "";
-  const area = p.rect
-    ? `<rect class="rp-mark rp-box rp-${n.status}" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${dash(u)}/>`
-    : "";
-  return `<svg class="rp-close" viewBox="${box}" role="img" aria-label="Close-up of note ${noteNo(n)}"><use href="#rp-sheet"/>${area}${spot}</svg>`;
+  const area = `<rect class="rp-mark rp-box rp-${n.status}" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${dash(u)}/>`;
+  return `<svg class="rp-close" viewBox="${box}" role="img" aria-label="Close-up of note ${noteNo(n)}${from ? ` ${from.label}` : ""}"><use href="${from?.href ?? "#rp-sheet"}"/>${area}${spot}</svg>`;
 }
 
 const day = (iso: string): string => iso.slice(0, 10);
@@ -151,10 +147,10 @@ const day = (iso: string): string => iso.slice(0, 10);
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" };
 
 export type ReportInput = {
-  style: string;
+  design: string;
   feedback: FeedbackFile;
-  /** The sheet the marks are drawn on: the current sketch, or a round's snapshot. */
-  sketchSvg: string;
+  /** The sheet the marks are drawn on: the current drawing, or a round's snapshot. */
+  drawingSvg: string;
   /** Only this round's notes, placed where they were recorded on that round's snapshot. */
   round?: number;
   /** A note image as a data URI, or null when it can't be read. */
@@ -163,29 +159,61 @@ export type ReportInput = {
   /** Where the review page is, for a link back to the drawing. Left out of a report written to a file. */
   backHref?: string;
   look?: Look;
+  /** A round's sheet as SVG text, or null when it can't be had. Used only in a report of the current drawing. */
+  snapshot?: (round: number) => string | null;
 };
 
 export function renderReport(input: ReportInput): string {
-  const { style, feedback, round } = input;
-  const { viewBox, inner } = splitSvg(input.sketchSvg);
-  const views = round === undefined ? viewMatrices(input.sketchSvg) : {};
+  const { design, feedback, round } = input;
+  const { viewBox, inner } = splitSvg(input.drawingSvg);
+  const views = round === undefined ? viewMatrices(input.drawingSvg) : {};
   const inRound = round === undefined ? feedback.notes : notesInRound(feedback, round);
   const notes = inRound.filter(hasContent);
   const blank = inRound.length - notes.length;
   // A note on the whole sheet is already in sheet units. One on a view is placed through that view's
   // transform, so it stays on the garment after a redraw; on a round's snapshot it is where it was made.
-  const place = (n: Note): Placed => {
-    const m = n.target.view === "sheet" ? IDENTITY : (views[n.target.view] ?? null);
+  const place = (n: Note, on: Partial<Record<"front" | "back", Matrix>>): Placed => {
+    const m = n.target.view === "sheet" ? IDENTITY : (on[n.target.view] ?? null);
     return placeTarget(n.target, m, m ? IDENTITY : null);
   };
-  const placed = new Map(notes.map((n) => [n.id, place(n)]));
+  const placed = new Map(notes.map((n) => [n.id, place(n, views)]));
+
+  // A note with a reply also shows the drawing as it was when last sent. Each round's drawing goes in
+  // once, as an image (a second inline copy would repeat the first one's ids), and the close-ups crop it.
+  const sentRound = (n: Note): number | undefined =>
+    round === undefined && input.snapshot && n.thread.some((e) => e.by === "claude") ? n.rounds[n.rounds.length - 1] : undefined;
+  const snapshots = new Map<number, { svg: string; viewBox: Rect; views: Partial<Record<"front" | "back", Matrix>> }>();
+  for (const n of notes) {
+    const r = sentRound(n);
+    if (r === undefined || snapshots.has(r)) continue;
+    const svg = input.snapshot!(r);
+    if (!svg) continue;
+    try {
+      snapshots.set(r, { svg, viewBox: splitSvg(svg).viewBox, views: viewMatrices(svg) });
+    } catch {
+      // A drawing that can't be read is left out: the note shows only how it is now.
+    }
+  }
+  const defs = snapshots.size
+    ? `<svg class="rp-defs" width="0" height="0" aria-hidden="true"><defs>${[...snapshots]
+        .map(([r, { svg, viewBox: [x, y, w, h] }]) => `<image id="rp-round-${r}" x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" href="data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}"/>`)
+        .join("")}</defs></svg>`
+    : "";
+  const crops = (n: Note): string => {
+    const now = `<div class="rp-crop">${closeUp(n, placed.get(n.id)!, unit)}</div>`;
+    const r = sentRound(n);
+    const snap = r === undefined ? undefined : snapshots.get(r);
+    if (r === undefined || !snap) return now;
+    const then = closeUp(n, place(n, snap.views), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
+    return `<p class="rp-when">As sent, round ${r}</p><div class="rp-crop">${then}</div><p class="rp-when">Now</p>${now}`;
+  };
   const pinR = viewBox[2] * 0.011;
   const unit = viewBox[2] / 420;
 
   // The title block, like the one on a drawing: what was reported, when, and how the notes stand.
   const sentAt = round === undefined ? undefined : feedback.rounds.find((r) => r.n === round)?.sentAt;
   const cells: [string, string][] = [
-    ["Drawing", round === undefined ? "Current sketch" : `Round ${round}${sentAt ? `, sent ${day(sentAt)}` : ""}`],
+    ["Drawing", round === undefined ? "Current drawing" : `Round ${round}${sentAt ? `, sent ${day(sentAt)}` : ""}`],
     ["Made", day(input.now)],
     ["Notes", String(notes.length)],
     ...(Object.keys(STATUS_WORD) as Status[])
@@ -211,7 +239,6 @@ export function renderReport(input: ReportInput): string {
 
   const entries = notes
     .map((n) => {
-      const p = placed.get(n.id)!;
       const images = n.images
         .filter((path) => !isAreaShot(path))
         .map((path) => {
@@ -228,7 +255,7 @@ export function renderReport(input: ReportInput): string {
         .join("");
       return (
         `<article class="rp-note rp-${n.status}" id="note-${noteNo(n)}"><p class="rp-no" aria-hidden="true">${noteNo(n)}</p>` +
-        `<figure class="rp-fig"><div class="rp-crop">${closeUp(n, p, unit)}</div><figcaption>${esc(locationLabel(n.target))}</figcaption></figure>` +
+        `<figure class="rp-fig">${crops(n)}<figcaption>${esc(locationLabel(n.target))}</figcaption></figure>` +
         `<div class="rp-body"><h2><span class="sr">Note ${noteNo(n)}: </span>${esc(partLabel(n.target))}</h2>` +
         `<p class="rp-meta"><span class="rp-status rp-${n.status}">${STATUS_WORD[n.status]}</span>` +
         `${n.rounds.length && round === undefined ? `<span>${n.rounds.length === 1 ? "Round" : "Rounds"} ${n.rounds.join(", ")}</span>` : ""}</p>` +
@@ -241,7 +268,7 @@ export function renderReport(input: ReportInput): string {
     .join("");
 
   const sheet =
-    `<svg class="rp-sheet" viewBox="${viewBox.join(" ")}" role="img" aria-label="Sketch of ${esc(style)} with numbered notes">` +
+    `<svg class="rp-sheet" viewBox="${viewBox.join(" ")}" role="img" aria-label="Drawing of ${esc(design)} with numbered notes">` +
     `<g id="rp-sheet">${inner}</g>${notes.map((n) => marks(n, placed.get(n.id)!, pinR, unit)).join("")}</svg>`;
 
   const look = input.look ?? {};
@@ -254,21 +281,24 @@ export function renderReport(input: ReportInput): string {
   return `<!doctype html>
 <html lang="en"${attrs}>
 <head>
+<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}"/>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>${esc(style)} review report</title>
+<title>${esc(design)} review report</title>
 <style>${reportCss()}</style>
 </head>
 <body class="mat-surface">
 <nav class="rp-bar vellum"><span class="rp-brand">${LOGO}<span class="head-style">calque</span></span>${
     input.backHref ? `<a class="btn btn-icon" href="${esc(input.backHref)}" title="Back to the drawing" aria-label="Back to the drawing">${ICON_BACK}</a>` : ""
-  }<button class="btn btn-icon" type="button" onclick="print()" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
+  }<button class="btn btn-icon" type="button" id="rp-print" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
 <article class="rp-page">
-<header class="rp-head"><div><h1>${esc(style)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
+<header class="rp-head"><div><h1>${esc(design)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
 <section class="rp-overview">${sheet}</section>
 ${notes.length ? `<table class="rp-index"><thead><tr><th>No.</th><th>Where</th><th>Note</th><th>Status</th></tr></thead><tbody>${index}</tbody></table>` : `<p class="rp-empty">No notes to report.</p>`}
+${defs}
 <section class="rp-notes">${entries}</section>
 </article>
+<script>${PRINT_SCRIPT}</script>
 </body>
 </html>
 `;
@@ -280,17 +310,25 @@ function firstLine(n: Note): string {
   return line.length > 90 ? `${line.slice(0, 89)}…` : line;
 }
 
-/** Build a style's report from disk. `round` reports that round on its own snapshot. */
-export function buildReport(styleDir: string, style: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
-  const feedback = readFeedback(styleDir);
-  const drawing = opts.round === undefined ? drawingOf(styleDir) : snapshotOf(styleDir, feedback, opts.round);
-  if (!drawing) throw new ReportError(`No round ${opts.round} for ${style}.`);
+/** Build a design's report from disk. `round` reports that round on its own snapshot. */
+export function buildReport(designDir: string, design: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
+  const feedback = readFeedback(designDir);
+  const drawing = opts.round === undefined ? drawingOf(designDir) : snapshotOf(designDir, feedback, opts.round);
+  if (!drawing) throw new ReportError(`No round ${opts.round} for ${design}.`);
   const image = (rel: string): string | null => {
-    const path = feedbackFilePath(styleDir, rel);
+    const path = feedbackFilePath(designDir, rel);
     const type = path && MIME[extname(path).toLowerCase()];
     return path && type ? `data:${type};base64,${readFileSync(path).toString("base64")}` : null;
   };
-  return renderReport({ style, feedback, sketchSvg: sheetSvg(drawing), round: opts.round, image, now: opts.now, backHref: opts.backHref, look: opts.look });
+  const snapshot = (r: number): string | null => {
+    try {
+      const d = snapshotOf(designDir, feedback, r);
+      return d ? sheetSvg(d) : null;
+    } catch {
+      return null; // a snapshot that is gone or unreadable only costs the "as sent" close-up
+    }
+  };
+  return renderReport({ design, feedback, drawingSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
 }
 
 const ICON_BACK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;
@@ -299,7 +337,12 @@ const LOGO = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><re
 
 // The report shares the page's look (theme.css): the mat, a vellum bar, and the report itself as a
 // sheet of paper. The paper is always light, whatever the theme. Archivo is embedded (Latin only),
-// so the file stands alone. Every class is prefixed so the sketch's own class names can't collide.
+// so the file stands alone. Every class is prefixed so the drawing's own class names can't collide.
+const PRINT_SCRIPT = 'document.getElementById("rp-print").addEventListener("click",()=>print())';
+
+/** The report may run only its own print script, by hash, so a drawing pasted into it can run nothing. */
+export const REPORT_CSP = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'sha256-${createHash("sha256").update(PRINT_SCRIPT).digest("base64")}'; base-uri 'none'; form-action 'none'`;
+
 const PAGE_DIR = fileURLToPath(new URL("./page/", import.meta.url));
 let css: string | undefined;
 
@@ -338,10 +381,15 @@ p{margin:0}
 .rp-mark{fill:none;stroke:var(--pin-open)}
 .rp-mark.rp-answered{stroke:var(--pin-answered)}
 .rp-mark.rp-done,.rp-mark.rp-wontfix{stroke:var(--pin-done)}
-.rp-pin{fill:var(--pin-open);stroke:#fff}
-.rp-pin.rp-answered{fill:var(--pin-answered)}
-.rp-pin.rp-done,.rp-pin.rp-wontfix{fill:var(--pin-done)}
+.rp-sheet .rp-box{fill:color-mix(in srgb,var(--pin-open) 13%,transparent)}
+.rp-sheet .rp-box.rp-answered{fill:color-mix(in srgb,var(--pin-answered) 13%,transparent)}
+.rp-sheet .rp-box.rp-done,.rp-sheet .rp-box.rp-wontfix{fill:color-mix(in srgb,var(--pin-done) 6%,transparent)}
+.rp-pin,.rp-dot{fill:var(--pin-open);stroke:#fff}
+.rp-pin.rp-answered,.rp-dot.rp-answered{fill:var(--pin-answered)}
+.rp-pin.rp-done,.rp-pin.rp-wontfix,.rp-dot.rp-done,.rp-dot.rp-wontfix{fill:var(--pin-done)}
 .rp-pin-no{fill:#fff;font-weight:600;font-family:var(--font);text-anchor:middle}
+.rp-pin.rp-draft{fill:#fff;stroke:var(--pin-open)}
+.rp-pin-no.rp-draft{fill:var(--pin-open)}
 .rp-spot{fill:none;stroke:var(--accent-paper)}
 
 .rp-index{width:100%;margin-top:36px;border-collapse:collapse}
@@ -365,6 +413,9 @@ p{margin:0}
 .rp-note.rp-done,.rp-note.rp-wontfix{--nc:var(--pin-done)}
 .rp-no{color:var(--nc);font-size:var(--t-head);font-weight:600;font-stretch:var(--head-width);letter-spacing:var(--head-track);line-height:1.1;font-variant-numeric:tabular-nums}
 .rp-fig{margin:0}
+.rp-defs{position:absolute}
+.rp-when{margin:0 0 4px;color:var(--ink-soft);font-size:var(--t-small)}
+.rp-crop + .rp-when{margin-top:12px}
 /* registration ticks at the four corners: this is a crop of the sheet */
 .rp-crop{--tick:linear-gradient(var(--ink),var(--ink));padding:7px;background:
 var(--tick) left top/9px 1px no-repeat,var(--tick) left top/1px 9px no-repeat,

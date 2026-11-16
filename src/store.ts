@@ -16,20 +16,20 @@ export class CorruptFeedbackError extends Error {
   }
 }
 
-export function listStyles(stylesDir: string): string[] {
-  return readdirSync(stylesDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && !d.name.startsWith(".") && findDrawing(join(stylesDir, d.name)))
+export function listDesigns(designsDir: string): string[] {
+  return readdirSync(designsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.name.startsWith(".") && findDrawing(join(designsDir, d.name)))
     .map((d) => d.name)
     .sort();
 }
 
-/** The style's directory, or null unless `name` is exactly one of `listStyles`. */
-export function resolveStyle(stylesDir: string, name: string): string | null {
-  return listStyles(stylesDir).includes(name) ? join(stylesDir, name) : null;
+/** The design's directory, or null unless `name` is exactly one of `listDesigns`. */
+export function resolveDesign(designsDir: string, name: string): string | null {
+  return listDesigns(designsDir).includes(name) ? join(designsDir, name) : null;
 }
 
-export function readFeedback(styleDir: string): FeedbackFile {
-  const path = join(styleDir, FEEDBACK);
+export function readFeedback(designDir: string): FeedbackFile {
+  const path = join(designDir, FEEDBACK);
   if (!existsSync(path)) return emptyFeedback();
   let json: unknown;
   try {
@@ -62,8 +62,8 @@ const LOCK_STALE_MS = 10000;
  * interleave with one by the CLI and drop a note or a reply. A lock left by a crashed process is
  * taken over once it is 10 s old.
  */
-function withLock<T>(styleDir: string, fn: () => T): T {
-  const lock = join(styleDir, `${FEEDBACK}.lock`);
+function withLock<T>(designDir: string, fn: () => T): T {
+  const lock = join(designDir, `${FEEDBACK}.lock`);
   const giveUp = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -84,45 +84,51 @@ function withLock<T>(styleDir: string, fn: () => T): T {
 }
 
 /** Read the file fresh from disk, apply `fn`, write it back atomically. One writer at a time. */
-export function updateFeedback(styleDir: string, fn: (f: FeedbackFile) => FeedbackFile): FeedbackFile {
-  return withLock(styleDir, () => {
-    const next = fn(readFeedback(styleDir));
-    writeAtomic(join(styleDir, FEEDBACK), `${JSON.stringify(next, null, 2)}\n`);
+export function updateFeedback(designDir: string, fn: (f: FeedbackFile) => FeedbackFile): FeedbackFile {
+  return withLock(designDir, () => {
+    const next = fn(readFeedback(designDir));
+    writeAtomic(join(designDir, FEEDBACK), `${JSON.stringify(next, null, 2)}\n`);
     return next;
   });
 }
 
-function filesDir(styleDir: string): string {
-  const dir = join(styleDir, FILES);
+function filesDir(designDir: string): string {
+  const dir = join(designDir, FILES);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-/** The design's drawing. The folder is one `listStyles` returned, so it has one unless it was just removed. */
-export function drawingOf(styleDir: string): Drawing {
-  const d = findDrawing(styleDir);
-  if (!d) throw new FeedbackError("not-found", `No drawing in ${styleDir}.`);
+/** The design's drawing. The folder is one `listDesigns` returned, so it has one unless it was just removed. */
+export function drawingOf(designDir: string): Drawing {
+  const d = findDrawing(designDir);
+  if (!d) throw new FeedbackError("not-found", `No drawing in ${designDir}.`);
   return d;
 }
 
 /** Copy the drawing as it is now to `feedback/round-<n>.<ext>`. */
-export function snapshotSketch(styleDir: string, round: number): string {
-  const d = drawingOf(styleDir);
+export function snapshotDrawing(designDir: string, round: number): string {
+  const d = drawingOf(designDir);
   const name = `round-${round}.${d.ext}`;
-  copyFileSync(d.path, join(filesDir(styleDir), name));
+  copyFileSync(d.path, join(filesDir(designDir), name));
   return `${FILES}/${name}`;
 }
 
 /** A round's snapshot as a drawing, or null when the round or its file is missing. */
-export function snapshotOf(styleDir: string, f: FeedbackFile, round: number): Drawing | null {
+export function snapshotOf(designDir: string, f: FeedbackFile, round: number): Drawing | null {
   const r = f.rounds.find((x) => x.n === round);
-  const path = r && feedbackFilePath(styleDir, r.sketchSnapshot);
+  const path = r && feedbackFilePath(designDir, r.sketchSnapshot);
   return path ? drawingAt(path, basename(path)) : null;
 }
 
+/** Remove `feedback/<name>` when `feedbackFilePath` resolves it; do nothing otherwise. */
+export function removeFeedbackFile(designDir: string, rel: string): void {
+  const path = feedbackFilePath(designDir, rel);
+  if (path) rmSync(path, { force: true });
+}
+
 /** Remove a deleted note's images and area screenshot, so nothing is left behind in `feedback/`. */
-export function removeNoteFiles(styleDir: string, noteId: string): void {
-  const dir = join(styleDir, FILES);
+export function removeNoteFiles(designDir: string, noteId: string): void {
+  const dir = join(designDir, FILES);
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
     if (name.startsWith(`${noteId}-`)) rmSync(join(dir, name), { force: true });
@@ -133,8 +139,8 @@ const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as
 export type ImageType = keyof typeof EXT;
 export const IMAGE_TYPES = Object.keys(EXT) as ImageType[];
 
-export function saveImage(styleDir: string, noteId: string, bytes: Buffer, type: ImageType): string {
-  const dir = filesDir(styleDir);
+export function saveImage(designDir: string, noteId: string, bytes: Buffer, type: ImageType): string {
+  const dir = filesDir(designDir);
   const taken = readdirSync(dir).filter((n) => n.startsWith(`${noteId}-`));
   let k = 1;
   while (taken.some((n) => n.startsWith(`${noteId}-${k}.`))) k++;
@@ -144,28 +150,28 @@ export function saveImage(styleDir: string, noteId: string, bytes: Buffer, type:
 }
 
 /** The note's area screenshot, taken by the page when the note is made. One per note; a new one replaces it. */
-export function saveAreaShot(styleDir: string, noteId: string, bytes: Buffer): string {
+export function saveAreaShot(designDir: string, noteId: string, bytes: Buffer): string {
   const name = `${noteId}-area.png`;
-  writeAtomic(join(filesDir(styleDir), name), bytes);
+  writeAtomic(join(filesDir(designDir), name), bytes);
   return `${FILES}/${name}`;
 }
 
 /** True for a path saveAreaShot made. */
-export const isAreaShot = (path: string): boolean => /-area\.png$/.test(path);
+export { isAreaShot } from "./feedback";
 
 function mtime(path: string): number {
   return existsSync(path) ? statSync(path).mtimeMs : 0;
 }
 
-export function stamp(styleDir: string): { sketch: number; feedback: number } {
-  const d = findDrawing(styleDir);
-  return { sketch: d ? mtime(d.path) : 0, feedback: mtime(join(styleDir, FEEDBACK)) };
+export function stamp(designDir: string): { drawing: number; feedback: number } {
+  const d = findDrawing(designDir);
+  return { drawing: d ? mtime(d.path) : 0, feedback: mtime(join(designDir, FEEDBACK)) };
 }
 
 /** Absolute path for `feedback/<name>` when that file exists, else null. Nothing else is reachable. */
-export function feedbackFilePath(styleDir: string, rel: string): string | null {
+export function feedbackFilePath(designDir: string, rel: string): string | null {
   const m = /^feedback\/([^/\\]+)$/.exec(rel);
   if (!m || m[1] !== basename(m[1]) || m[1].startsWith(".")) return null;
-  const path = join(styleDir, FILES, m[1]);
+  const path = join(designDir, FILES, m[1]);
   return existsSync(path) && statSync(path).isFile() ? path : null;
 }

@@ -1,5 +1,7 @@
 # Review page follow-ups (2026-11-14)
 
+> The look described here has since been replaced. `CLAUDE.md` describes the current one.
+
 User feedback after trying the first version: "a promising first start".
 
 ## Done (2026-11-14)

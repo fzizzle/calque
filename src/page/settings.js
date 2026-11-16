@@ -1,7 +1,7 @@
 // @ts-check
 // Settings: appearance, colour and text size. They live on <html> as data attributes, which
-// theme.css reads, and are remembered in this browser. The head of index.html applies them before
-// the first paint; this module keeps them in step and runs the settings sheet.
+// theme.css reads, and are remembered in this browser. boot.js, in the head of index.html, applies
+// them before the first paint; this module keeps them in step and runs the settings sheet.
 
 const KEY = "calque.settings";
 

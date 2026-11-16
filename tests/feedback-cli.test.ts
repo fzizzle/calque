@@ -99,7 +99,7 @@ describe("feedback CLI", () => {
     expect(runFeedbackCli(["frobnicate"], t.io, root)).toBe(2);
   });
 
-  it("list reports a broken file and still lists the other styles", () => {
+  it("list reports a broken file and still lists the other designs", () => {
     writeFileSync(join(root, "b", "feedback.json"), "{not json");
     const t = io();
     expect(runFeedbackCli([], t.io, root)).toBe(1);

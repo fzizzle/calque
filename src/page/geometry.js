@@ -146,13 +146,15 @@ export function locationLabel(target) {
 export const CLICK_AREA = /** @type {const} */ ([28, 20]);
 
 /**
- * The click area for a sheet of a given width, in its units: the same share of the sheet as 28 × 20
- * is of an A3 sheet in mm. Undefined for that A3 sheet, so its notes stay as they always were.
- * @param {number} sheetWidth @returns {[number, number]|undefined}
+ * The click area for a sheet of a given width at a zoom, in its units: the same share of the sheet as
+ * 28 × 20 is of an A3 sheet in mm, shrunk as you zoom in so it stays the same size on screen.
+ * Undefined for an A3 sheet at zoom 1, so its notes stay as they always were.
+ * @param {number} sheetWidth @param {number} [zoom] @returns {[number, number]|undefined}
  */
-export function clickSize(sheetWidth) {
-  if (!(sheetWidth > 0) || Math.abs(sheetWidth - 420) < 0.5) return undefined;
-  const k = sheetWidth / 420;
+export function clickSize(sheetWidth, zoom = 1) {
+  const z = Math.max(1, zoom);
+  if (!(sheetWidth > 0) || (z === 1 && Math.abs(sheetWidth - 420) < 0.5)) return undefined;
+  const k = sheetWidth / 420 / z;
   return [Math.round(CLICK_AREA[0] * k * 100) / 100, Math.round(CLICK_AREA[1] * k * 100) / 100];
 }
 
@@ -182,12 +184,12 @@ export function noteRect(target) {
 
 /**
  * The sheet region a note's screenshot and thumbnail show: its area plus a 10% margin, never smaller
- * than 8 sheet units across.
- * @param {Target} target @returns {Rect} x, y, width, height
+ * than `min` sheet units across.
+ * @param {Target} target @param {readonly [number, number]} [min] @returns {Rect} x, y, width, height
  */
-export function shotRegion(target) {
+export function shotRegion(target, min = [8, 8]) {
   const [x1, y1, x2, y2] = noteRect(target);
-  const w = Math.max(8, (x2 - x1) * 1.2);
-  const h = Math.max(8, (y2 - y1) * 1.2);
+  const w = Math.max(min[0], (x2 - x1) * 1.2);
+  const h = Math.max(min[1], (y2 - y1) * 1.2);
   return [(x1 + x2) / 2 - w / 2, (y1 + y2) / 2 - h / 2, w, h];
 }
