@@ -725,6 +725,16 @@ textarea {
 
 .review-pin {
   --pin-color: var(--pin-open);
+}
+
+/* Only the badge picks a note; the area and the dot let clicks through, so a
+   note can be pinned inside another note's area. */
+.review-pin .area,
+.review-pin .spot {
+  pointer-events: none;
+}
+
+.review-pin .head {
   cursor: pointer;
 }
 

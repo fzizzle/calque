@@ -219,6 +219,25 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await page.locator(".note-hint").count()).toBe(0);
   }, 30000);
 
+  it("a note can be pinned inside another note's area", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    const b = await onFront(0.7, 0.7);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("the whole body");
+    const mid = await onFront(0.5, 0.5);
+    await page.mouse.click(mid.x, mid.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    expect(readFeedback(join(root, "tee")).notes[1].target.kind).toBe("point");
+    await page.locator('.review-pin[data-id="n1"] .head').click();
+    await expect.poll(() => page.locator('.note[data-id="n1"]').getAttribute("class")).toContain("is-selected");
+    expect(await page.locator(".note").count()).toBe(2);
+  }, 30000);
+
   it("the wheel over the drawing zooms in on the spot under the cursor", async () => {
     await open("tee");
     const at = await onFront(0.5, 0.5);
