@@ -3,24 +3,24 @@ import { dirname, join, resolve } from "node:path";
 import { consoleIO, type CliIO } from "./io";
 import { DrawingError } from "../drawing";
 import { buildReport, ReportError, TINTS, type Tint } from "../report";
-import { CorruptFeedbackError, listStyles, resolveStyle } from "../store";
+import { CorruptFeedbackError, listDesigns, resolveDesign } from "../store";
 
 /**
- * Write the review report for one style, or for every style that has notes.
- *   calque report                              every style → out/calque/<style>.html
- *   calque report <style> [--round N] [--out <file>]
+ * Write the review report for one design, or for every design that has notes.
+ *   calque report                              every design → out/calque/<design>.html
+ *   calque report <design> [--round N] [--out <file>]
  * `--colour <lilac-green|lilac|green|none>` sets the report's colour; it matches the system's light or dark.
  */
 
-const USAGE = `Usage: calque report [<style> [--round <n>] [--out <file>]] [--colour <${TINTS.join("|")}>]`;
+const USAGE = `Usage: calque report [<design> [--round <n>] [--out <file>]] [--colour <${TINTS.join("|")}>]`;
 
 export function runReportCli(
   args: string[],
   io: CliIO = consoleIO,
-  dirs: { styles: string; out: string },
+  dirs: { designs: string; out: string },
   now: () => string = () => new Date().toISOString(),
 ): number {
-  let style: string | undefined;
+  let design: string | undefined;
   let round: number | undefined;
   let out: string | undefined;
   let tint: Tint | undefined;
@@ -36,25 +36,25 @@ export function runReportCli(
       }
       tint = v as Tint;
     }
-    else if (!a.startsWith("--") && style === undefined) style = a;
+    else if (!a.startsWith("--") && design === undefined) design = a;
     else {
       io.error(USAGE);
       return 2;
     }
   }
-  if ((round !== undefined && !(Number.isInteger(round) && round > 0)) || (args.includes("--out") && !out) || (!style && (round !== undefined || out))) {
+  if ((round !== undefined && !(Number.isInteger(round) && round > 0)) || (args.includes("--out") && !out) || (!design && (round !== undefined || out))) {
     io.error(USAGE);
     return 2;
   }
-  const all = listStyles(dirs.styles);
-  if (style && !all.includes(style)) {
-    io.error(`No design ${style}. Designs: ${all.join(", ")}`);
+  const all = listDesigns(dirs.designs);
+  if (design && !all.includes(design)) {
+    io.error(`No design ${design}. Designs: ${all.join(", ")}`);
     return 2;
   }
   let failed = false;
-  for (const s of style ? [style] : all) {
+  for (const s of design ? [design] : all) {
     try {
-      const html = buildReport(resolveStyle(dirs.styles, s)!, s, { round, now: now(), look: tint ? { tint } : undefined });
+      const html = buildReport(resolveDesign(dirs.designs, s)!, s, { round, now: now(), look: tint ? { tint } : undefined });
       const path = out ? resolve(out) : join(dirs.out, `${s}${round ? `-round-${round}` : ""}.html`);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, html);

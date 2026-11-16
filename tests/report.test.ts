@@ -6,7 +6,7 @@ import { runReportCli } from "../src/cli/report";
 import type { FeedbackFile } from "../src/feedback";
 import { buildReport, readLook, renderReport, REPORT_CSP, ReportError, viewMatrices } from "../src/report";
 
-const SKETCH =
+const DRAWING =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" width="420mm" height="297mm"><rect width="420" height="297" fill="#fff"/>' +
   '<g transform="translate(10 10)"><g class="title-block"><path d="M0 0"/></g><g class="view">' +
   '<g transform="translate(100 120) scale(0.2)"><g id="front"><path class="outline body" d="M0 0L10 10"/></g></g>' +
@@ -52,11 +52,11 @@ const feedback: FeedbackFile = {
 };
 
 const render = (over: Partial<Parameters<typeof renderReport>[0]> = {}) =>
-  renderReport({ style: "polo", feedback, sketchSvg: SKETCH, image: (p) => (p.endsWith("n1-1.png") ? "data:image/png;base64,AAAA" : null), now: NOW, ...over });
+  renderReport({ design: "polo", feedback, drawingSvg: DRAWING, image: (p) => (p.endsWith("n1-1.png") ? "data:image/png;base64,AAAA" : null), now: NOW, ...over });
 
 describe("viewMatrices", () => {
   it("reads each view's garment-to-sheet transform from the groups around it", () => {
-    const m = viewMatrices(SKETCH);
+    const m = viewMatrices(DRAWING);
     expect(m.front).toEqual({ a: 0.2, b: 0, c: 0, d: 0.2, e: 110, f: 130 });
     expect(m.back?.e).toBe(310);
   });
@@ -93,7 +93,7 @@ describe("renderReport", () => {
     expect(html).toContain("<span>Left out</span><b>1 blank note</b>");
   });
 
-  it("places marks from garment mm on the current sketch, not from the recorded sheet position", () => {
+  it("places marks from garment mm on the current drawing, not from the recorded sheet position", () => {
     const html = render();
     // n1 at (50, -100) garment mm → 110 + 0.2·50, 130 − 0.2·100
     expect(html).toContain('cx="120" cy="110"');
@@ -140,9 +140,9 @@ describe("renderReport", () => {
     expect(render({ feedback: { version: 2, rounds: [], notes: [] } })).toContain("No notes to report.");
   });
 
-  it("refuses a sketch that isn't an SVG with a viewBox", () => {
-    expect(() => render({ sketchSvg: "nope" })).toThrow(ReportError);
-    expect(() => render({ sketchSvg: "<svg></svg>" })).toThrow(ReportError);
+  it("refuses a drawing that isn't an SVG with a viewBox", () => {
+    expect(() => render({ drawingSvg: "nope" })).toThrow(ReportError);
+    expect(() => render({ drawingSvg: "<svg></svg>" })).toThrow(ReportError);
   });
 
   it("shows a replied note as sent and now, embedding each round's drawing once", () => {
@@ -150,7 +150,7 @@ describe("renderReport", () => {
       ...feedback,
       notes: [feedback.notes[0], { ...feedback.notes[0], id: "n4", text: "and here" }, feedback.notes[1]],
     };
-    const html = render({ feedback: two, snapshot: (r) => (r === 1 ? SKETCH : null) });
+    const html = render({ feedback: two, snapshot: (r) => (r === 1 ? DRAWING : null) });
     expect(html.match(/data:image\/svg\+xml;base64,/g)).toHaveLength(1);
     expect(html).toContain('<image id="rp-round-1" x="0" y="0" width="420" height="297"');
     expect(html.match(/<use href="#rp-round-1"\/>/g)).toHaveLength(2);
@@ -163,7 +163,7 @@ describe("renderReport", () => {
   it("shows only now when the round's drawing can't be had, and in a round's own report", () => {
     expect(render({ snapshot: () => null })).not.toContain("As sent");
     expect(render()).not.toContain("As sent");
-    expect(render({ round: 1, snapshot: () => SKETCH })).not.toContain("As sent");
+    expect(render({ round: 1, snapshot: () => DRAWING })).not.toContain("As sent");
   });
 
   it("shows only now when the round's drawing is not a usable SVG", () => {
@@ -188,13 +188,13 @@ describe("buildReport and the report command", () => {
   let root: string;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "calque-report-"));
-    mkdirSync(join(root, "styles", "polo", "feedback"), { recursive: true });
-    writeFileSync(join(root, "styles", "polo", "sketch.svg"), SKETCH);
-    writeFileSync(join(root, "styles", "polo", "feedback.json"), JSON.stringify(feedback));
-    writeFileSync(join(root, "styles", "polo", "feedback", "n1-1.png"), Buffer.from([1, 2, 3]));
-    writeFileSync(join(root, "styles", "polo", "feedback", "round-1.svg"), SKETCH.replace("#fff", "#eee"));
-    mkdirSync(join(root, "styles", "bare"));
-    writeFileSync(join(root, "styles", "bare", "sketch.svg"), SKETCH);
+    mkdirSync(join(root, "designs", "polo", "feedback"), { recursive: true });
+    writeFileSync(join(root, "designs", "polo", "sketch.svg"), DRAWING);
+    writeFileSync(join(root, "designs", "polo", "feedback.json"), JSON.stringify(feedback));
+    writeFileSync(join(root, "designs", "polo", "feedback", "n1-1.png"), Buffer.from([1, 2, 3]));
+    writeFileSync(join(root, "designs", "polo", "feedback", "round-1.svg"), DRAWING.replace("#fff", "#eee"));
+    mkdirSync(join(root, "designs", "bare"));
+    writeFileSync(join(root, "designs", "bare", "sketch.svg"), DRAWING);
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -203,24 +203,24 @@ describe("buildReport and the report command", () => {
     const err: string[] = [];
     return { out, err, io: { log: (m: string) => out.push(m), error: (m: string) => err.push(m) } };
   };
-  const dirs = () => ({ styles: join(root, "styles"), out: join(root, "out") });
+  const dirs = () => ({ designs: join(root, "designs"), out: join(root, "out") });
 
-  it("reads images from the style's feedback folder", () => {
-    const html = buildReport(join(root, "styles", "polo"), "polo", { now: NOW });
+  it("reads images from the design's feedback folder", () => {
+    const html = buildReport(join(root, "designs", "polo"), "polo", { now: NOW });
     expect(html).toContain(`data:image/png;base64,${Buffer.from([1, 2, 3]).toString("base64")}`);
   });
 
   it("uses the round's snapshot, and refuses a round that doesn't exist", () => {
-    expect(buildReport(join(root, "styles", "polo"), "polo", { round: 1, now: NOW })).toContain('fill="#eee"');
-    expect(buildReport(join(root, "styles", "polo"), "polo", { now: NOW })).toContain("As sent, round 1");
-    writeFileSync(join(root, "styles", "polo", "feedback", "round-1.svg"), "not an svg at all");
-    const damaged = buildReport(join(root, "styles", "polo"), "polo", { now: NOW });
+    expect(buildReport(join(root, "designs", "polo"), "polo", { round: 1, now: NOW })).toContain('fill="#eee"');
+    expect(buildReport(join(root, "designs", "polo"), "polo", { now: NOW })).toContain("As sent, round 1");
+    writeFileSync(join(root, "designs", "polo", "feedback", "round-1.svg"), "not an svg at all");
+    const damaged = buildReport(join(root, "designs", "polo"), "polo", { now: NOW });
     expect(damaged).not.toContain("As sent");
     expect(damaged).toContain('id="note-1"');
-    expect(() => buildReport(join(root, "styles", "polo"), "polo", { round: 2, now: NOW })).toThrow(ReportError);
+    expect(() => buildReport(join(root, "designs", "polo"), "polo", { round: 2, now: NOW })).toThrow(ReportError);
   });
 
-  it("writes one page per style", () => {
+  it("writes one page per design", () => {
     const c = io();
     expect(runReportCli([], c.io, dirs(), () => NOW)).toBe(0);
     expect(readFileSync(join(root, "out", "polo.html"), "utf8")).toContain("<h1>polo</h1>");
@@ -228,7 +228,7 @@ describe("buildReport and the report command", () => {
     expect(c.out).toHaveLength(2);
   });
 
-  it("writes one style's round to a chosen file", () => {
+  it("writes one design's round to a chosen file", () => {
     const c = io();
     const file = join(root, "x", "r1.html");
     expect(runReportCli(["polo", "--round", "1", "--out", file], c.io, dirs(), () => NOW)).toBe(0);
@@ -243,7 +243,7 @@ describe("buildReport and the report command", () => {
     expect(runReportCli(["polo", "--colour", "pink"], c.io, dirs())).toBe(2);
   });
 
-  it("rejects an unknown style, a bad round and options without a style", () => {
+  it("rejects an unknown design, a bad round and options without a design", () => {
     const c = io();
     expect(runReportCli(["nope"], c.io, dirs())).toBe(2);
     expect(runReportCli(["polo", "--round", "x"], c.io, dirs())).toBe(2);

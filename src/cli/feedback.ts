@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { consoleIO, type CliIO } from "./io";
 import { FeedbackError, pending, reply, type Note } from "../feedback";
-import { CorruptFeedbackError, isAreaShot, listStyles, readFeedback, resolveStyle, updateFeedback } from "../store";
+import { CorruptFeedbackError, isAreaShot, listDesigns, readFeedback, resolveDesign, updateFeedback } from "../store";
 
 /**
  * The agent's side of the review page.
@@ -17,7 +17,7 @@ const USAGE =
 const mm = (v: number) => (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "");
 const pt = (p: number[]) => p.map(mm).join(", ");
 
-function describeNote(stylesDir: string, style: string, n: Note): string {
+function describeNote(designsDir: string, design: string, n: Note): string {
   const t = n.target;
   // On a garment view the first position is in the garment's own mm; a plain drawing has only its sheet.
   const where =
@@ -29,26 +29,26 @@ function describeNote(stylesDir: string, style: string, n: Note): string {
         ? `point at (${pt(t.at)}) garment mm, sheet (${pt(t.sheetAt)})`
         : `box (${pt(t.box)}) garment mm, sheet (${pt(t.sheetBox)})`;
   const lines = [
-    `### ${style} ${n.id} (round ${n.round})`,
+    `### ${design} ${n.id} (round ${n.round})`,
     `- ${t.view === "sheet" ? "drawing" : `${t.view} view`}: ${t.parts.length ? t.parts.join(", ") : "no named part"}`,
     `- ${where}`,
     "",
     n.text || "(no text)",
   ];
-  if (n.images.length) lines.push("", ...n.images.map((p) => `- ${isAreaShot(p) ? "area screenshot" : "image"}: ${join(stylesDir, style, p)}`));
+  if (n.images.length) lines.push("", ...n.images.map((p) => `- ${isAreaShot(p) ? "area screenshot" : "image"}: ${join(designsDir, design, p)}`));
   if (n.thread.length) lines.push("", "Thread so far:", ...n.thread.map((e) => `- ${e.by}: ${e.text}`));
   return lines.join("\n");
 }
 
-function list(stylesDir: string, io: CliIO): number {
+function list(designsDir: string, io: CliIO): number {
   const blocks: string[] = [];
   let broken = false;
-  for (const style of listStyles(stylesDir)) {
+  for (const design of listDesigns(designsDir)) {
     try {
-      const waiting = pending(readFeedback(resolveStyle(stylesDir, style)!));
-      blocks.push(...waiting.map((n) => describeNote(stylesDir, style, n)));
+      const waiting = pending(readFeedback(resolveDesign(designsDir, design)!));
+      blocks.push(...waiting.map((n) => describeNote(designsDir, design, n)));
     } catch (e) {
-      // One unreadable file must not hide the other styles' notes.
+      // One unreadable file must not hide the other designs' notes.
       if (!(e instanceof CorruptFeedbackError)) throw e;
       io.error(e.message);
       broken = true;
@@ -59,10 +59,10 @@ function list(stylesDir: string, io: CliIO): number {
 }
 
 /** True when any design has a note waiting. An unreadable file counts, so `wait` stops and reports it. */
-function anyWaiting(stylesDir: string): boolean {
-  return listStyles(stylesDir).some((style) => {
+function anyWaiting(designsDir: string): boolean {
+  return listDesigns(designsDir).some((design) => {
     try {
-      return pending(readFeedback(resolveStyle(stylesDir, style)!)).length > 0;
+      return pending(readFeedback(resolveDesign(designsDir, design)!)).length > 0;
     } catch (e) {
       if (e instanceof CorruptFeedbackError) return true;
       throw e;
@@ -74,7 +74,7 @@ function anyWaiting(stylesDir: string): boolean {
  * Wait until notes have been sent, then list them. An agent runs this in the background and is
  * woken when the user presses Send, so nobody has to say "check feedback". Exits 3 on a timeout.
  */
-export async function runFeedbackWait(args: string[], io: CliIO = consoleIO, stylesDir: string, everyMs = 300): Promise<number> {
+export async function runFeedbackWait(args: string[], io: CliIO = consoleIO, designsDir: string, everyMs = 300): Promise<number> {
   const ti = args.indexOf("--timeout");
   const seconds = ti >= 0 ? Number(args[ti + 1]) : undefined;
   if (args.length !== (ti >= 0 ? 2 : 0) || (seconds !== undefined && !(seconds > 0))) {
@@ -82,17 +82,17 @@ export async function runFeedbackWait(args: string[], io: CliIO = consoleIO, sty
     return 2;
   }
   const until = seconds === undefined ? Infinity : Date.now() + seconds * 1000;
-  while (!anyWaiting(stylesDir)) {
+  while (!anyWaiting(designsDir)) {
     if (Date.now() >= until) {
       io.log("No notes waiting.");
       return 3;
     }
     await new Promise((r) => setTimeout(r, everyMs));
   }
-  return list(stylesDir, io);
+  return list(designsDir, io);
 }
 
-export function runFeedbackCli(args: string[], io: CliIO = consoleIO, stylesDir: string): number {
+export function runFeedbackCli(args: string[], io: CliIO = consoleIO, designsDir: string): number {
   // --commit <sha> may come anywhere after the command.
   args = [...args];
   let commit: string | undefined;
@@ -105,24 +105,24 @@ export function runFeedbackCli(args: string[], io: CliIO = consoleIO, stylesDir:
       return 2;
     }
   }
-  const [cmd = "list", style, id, text, ...rest] = args;
+  const [cmd = "list", design, id, text, ...rest] = args;
   try {
-    if (cmd === "list") return list(stylesDir, io);
+    if (cmd === "list") return list(designsDir, io);
     if (cmd !== "reply" && cmd !== "wontfix") {
       io.error(USAGE);
       return 2;
     }
-    if (!style || !id || !text || rest.length) {
+    if (!design || !id || !text || rest.length) {
       io.error(USAGE);
       return 2;
     }
-    const dir = resolveStyle(stylesDir, style);
+    const dir = resolveDesign(designsDir, design);
     if (!dir) {
-      io.error(`No design ${style}. Designs: ${listStyles(stylesDir).join(", ")}`);
+      io.error(`No design ${design}. Designs: ${listDesigns(designsDir).join(", ")}`);
       return 2;
     }
     updateFeedback(dir, (f) => reply(f, id, { text, commit, wontfix: cmd === "wontfix" }, new Date().toISOString()));
-    io.log(`${cmd === "wontfix" ? "Declined" : "Answered"} ${style} ${id}.`);
+    io.log(`${cmd === "wontfix" ? "Declined" : "Answered"} ${design} ${id}.`);
     return 0;
   } catch (e) {
     if (e instanceof FeedbackError || e instanceof CorruptFeedbackError) {

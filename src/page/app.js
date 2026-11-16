@@ -35,7 +35,7 @@ const RING = [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6], [4, 4], [-4, 4], [4, -4]
 const WORD = { draft: "Draft", sent: "Sent", answered: "Answered", done: "Done", wontfix: "Won't fix" };
 const UNREACHABLE = "Can't reach calque. Start it again with: calque review";
 const EMPTY = "Click the drawing to pin a note. Drag to mark an area.";
-const STORE_KEY = "calque-style";
+const STORE_KEY = "calque-design";
 const SHOT_PX = 12; // screenshot px per sheet mm
 const SHOT_MAX = 1200; // longest screenshot side, px
 const DRAWING = "calque-drawing"; // the group that holds the drawing itself, apart from the marks
@@ -47,8 +47,8 @@ const ui = {
   scroll: byId("matScroll"),
   sheet: byId("sheet"),
   matMessage: byId("matMessage"),
-  styleName: byId("styleName"),
-  stylePick: /** @type {HTMLSelectElement} */ (byId("stylePick")),
+  designName: byId("designName"),
+  designPick: /** @type {HTMLSelectElement} */ (byId("designPick")),
   rounds: byId("rounds"),
   status: byId("status"),
   notes: byId("notes"),
@@ -68,8 +68,8 @@ const ui = {
 };
 
 export const state = {
-  /** @type {string[]} */ styles: [],
-  style: "",
+  /** @type {string[]} */ designs: [],
+  design: "",
   /** @type {Feedback} */ feedback: { version: 2, rounds: [], notes: [] },
   /** @type {SVGSVGElement|null} */ svg: null,
   pinnable: false,
@@ -81,7 +81,7 @@ export const state = {
   /** "now" or a round number. @type {"now"|number} */ mode: "now",
   /** @type {string|null} */ selected: null,
   /** The draft note whose next click or drag places it again, instead of pinning a new one. @type {string|null} */ moving: null,
-  /** The style's sketch or feedback failed to load; the poll retries. */ loadFailed: false,
+  /** The design's drawing or feedback failed to load; the poll retries. */ loadFailed: false,
 };
 
 // ---------- server ----------
@@ -93,7 +93,7 @@ export const state = {
 export async function api(path, init, opts = {}) {
   let r;
   try {
-    r = await fetch(`/api/styles${path}`, init);
+    r = await fetch(`/api/designs${path}`, init);
   } catch {
     showStatus(UNREACHABLE, true);
     throw new Error(UNREACHABLE);
@@ -115,7 +115,7 @@ const json = (method, body) => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const stylePath = () => `/${encodeURIComponent(state.style)}`;
+const designPath = () => `/${encodeURIComponent(state.design)}`;
 
 /** @type {ReturnType<typeof setTimeout>|undefined} */
 let statusTimer;
@@ -143,7 +143,7 @@ export function showStatus(msg, isError = false, action) {
   statusTimer = setTimeout(() => showStatus(""), 10000);
 }
 
-// ---------- sketch ----------
+// ---------- drawing ----------
 
 /** @param {Element} el */
 const ctm = (el) => /** @type {DOMMatrix} */ (/** @type {SVGGraphicsElement} */ (el).getScreenCTM());
@@ -155,7 +155,7 @@ const viewEl = (id) => (id === "sheet" ? state.svg : (state.svg?.querySelector(`
 let sheetGen = 0;
 
 /** Inline an SVG string as the sheet. @param {string} svgText */
-export function showSketch(svgText) {
+export function showDrawing(svgText) {
   const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
   const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.importNode(doc.documentElement, true)));
   // A drawing may come from someone else: nothing in it gets to run.
@@ -166,7 +166,7 @@ export function showSketch(svgText) {
   svg.removeAttribute("width");
   svg.removeAttribute("height");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `Drawing of ${state.style}`);
+  svg.setAttribute("aria-label", `Drawing of ${state.design}`);
   // The drawing goes in one group, so the close-ups can show it without the marks drawn over it.
   const drawing = svgEl("g", { id: DRAWING });
   drawing.append(...svg.childNodes);
@@ -225,15 +225,15 @@ function dropRoundSheets() {
 function roundSheet(round) {
   const cached = roundSheets.get(round);
   if (cached) return cached;
-  const style = state.style;
+  const design = state.design;
   const made = (async () => {
     try {
-      const text = await api(`${stylePath()}/sketch.svg?round=${round}`);
+      const text = await api(`${designPath()}/drawing.svg?round=${round}`);
       const root = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
       const box = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
       if (root.localName !== "svg" || box.length !== 4 || box.some((v) => !Number.isFinite(v))) return null;
       const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
-      if (style !== state.style) {
+      if (design !== state.design) {
         URL.revokeObjectURL(url);
         return null;
       }
@@ -346,7 +346,7 @@ async function saveAreaShot(n) {
   const png = await shotPng(n.target);
   if (!png) return;
   /** @type {{ path: string }} */
-  const r = await api(`${stylePath()}/notes/${n.id}/area`, { method: "POST", headers: { "content-type": "image/png" }, body: png });
+  const r = await api(`${designPath()}/notes/${n.id}/area`, { method: "POST", headers: { "content-type": "image/png" }, body: png });
   const local = findNote(n);
   if (local && !local.images.includes(r.path)) replaceNote({ ...local, images: [r.path, ...local.images] });
 }
@@ -713,7 +713,7 @@ function imagesEl(n) {
   shown.forEach((p, i) => {
     const wrap = h("span", "note-image");
     const a = /** @type {HTMLAnchorElement} */ (h("a"));
-    a.href = `/api/styles${stylePath()}/files/${p}`;
+    a.href = `/api/designs${designPath()}/files/${p}`;
     a.target = "_blank";
     a.rel = "noopener";
     const img = /** @type {HTMLImageElement} */ (h("img"));
@@ -739,7 +739,7 @@ function imagesEl(n) {
 
 /** Take one image off a draft: the server deletes the file, then the panel forgets it. @param {Note} n @param {string} path */
 async function removeImage(n, path) {
-  await api(`${stylePath()}/notes/${n.id}/images/${encodeURIComponent(path.replace(/^feedback\//, ""))}`, { method: "DELETE" });
+  await api(`${designPath()}/notes/${n.id}/images/${encodeURIComponent(path.replace(/^feedback\//, ""))}`, { method: "DELETE" });
   const local = state.feedback.notes.find((x) => x.id === n.id);
   if (local) replaceNote({ ...local, images: local.images.filter((p) => p !== path) });
   renderNotes();
@@ -788,7 +788,7 @@ function draftArea(n) {
       n.id,
       setTimeout(() => {
         saveTimers.delete(n.id);
-        track(api(`${stylePath()}/notes/${n.id}`, json("PATCH", { text: ta.value }))).catch(() => {});
+        track(api(`${designPath()}/notes/${n.id}`, json("PATCH", { text: ta.value }))).catch(() => {});
       }, 400),
     );
   });
@@ -847,7 +847,7 @@ function reopenBox(n) {
       /** @type {HTMLTextAreaElement|null} */ (ui.notes.querySelector(`textarea[data-reopen="${n.id}"]`))?.focus();
       return;
     }
-    replaceNote(await api(`${stylePath()}/notes/${n.id}/reopen`, json("POST", { text })));
+    replaceNote(await api(`${designPath()}/notes/${n.id}/reopen`, json("POST", { text })));
     reopening.delete(n.id);
     reopenText.delete(n.id);
     renderNotes();
@@ -893,7 +893,7 @@ function noteEl(n) {
   if (n.id === state.selected) el.classList.add("is-selected");
   const pin = button(n.id.slice(1), () => selectNote(n.id, "pin"));
   pin.className = "note-pin";
-  pin.setAttribute("aria-label", `Show pin ${n.id.slice(1)} on the sketch`);
+  pin.setAttribute("aria-label", `Show pin ${n.id.slice(1)} on the drawing`);
   const body = h("div", "note-body");
   const where = h("p", "note-where", `${partLabel(n.target)} `);
   where.append(h("span", "word", WORD[n.status]));
@@ -940,7 +940,7 @@ function arrange(parent, from, wanted) {
 function noteKey(n) {
   // The text of a draft lives in its textarea, so typing doesn't count as a change.
   const typed = n.status === "draft" && n.thread.length === 0;
-  return JSON.stringify([typed ? { ...n, text: "" } : n, reopening.has(n.id), showSent.has(n.id), state.mode, state.style, sheetGen]);
+  return JSON.stringify([typed ? { ...n, text: "" } : n, reopening.has(n.id), showSent.has(n.id), state.mode, state.design, sheetGen]);
 }
 
 /**
@@ -1089,7 +1089,7 @@ const putBack = (gone) => ({ run: async () => unpin(await addNote(gone.target, g
 async function addNote(target, text = "") {
   if (state.hideMarks) setHideMarks(false); // show the pin you just placed
   /** @type {Note} */
-  const note = await api(`${stylePath()}/notes`, json("POST", { target, text }));
+  const note = await api(`${designPath()}/notes`, json("POST", { target, text }));
   state.feedback = { ...state.feedback, notes: [...state.feedback.notes, note] };
   state.selected = note.id;
   renderNotes();
@@ -1107,7 +1107,7 @@ async function removeNote(n) {
   saveTimers.delete(n.id);
   const gone = findNote(n) ?? n;
   if (state.moving === n.id) cancelMove();
-  await api(`${stylePath()}/notes/${n.id}`, { method: "DELETE" });
+  await api(`${designPath()}/notes/${n.id}`, { method: "DELETE" });
   state.feedback = { ...state.feedback, notes: state.feedback.notes.filter((x) => x.id !== n.id) };
   if (state.selected === n.id) state.selected = null;
   renderNotes();
@@ -1144,7 +1144,7 @@ function cancelMove() {
 async function retarget(id, target) {
   const was = state.feedback.notes.find((x) => x.id === id)?.target;
   /** @type {Note} */
-  const note = await api(`${stylePath()}/notes/${id}`, json("PATCH", { target }));
+  const note = await api(`${designPath()}/notes/${id}`, json("PATCH", { target }));
   replaceNote(note);
   track(saveAreaShot(note)).catch(() => showStatus("Couldn't save the area screenshot. The note itself is saved.", true));
   renderNotes();
@@ -1196,7 +1196,7 @@ function deleteSelected() {
 
 /** @param {Note} n */
 async function markDone(n) {
-  replaceNote(await api(`${stylePath()}/notes/${n.id}/done`, json("POST")));
+  replaceNote(await api(`${designPath()}/notes/${n.id}/done`, json("POST")));
   renderNotes();
   drawOverlay();
 }
@@ -1205,7 +1205,7 @@ async function markDone(n) {
 async function markAllDone() {
   const answered = visibleNotes().filter((n) => n.status === "answered");
   try {
-    for (const n of answered) replaceNote(await api(`${stylePath()}/notes/${n.id}/done`, json("POST")));
+    for (const n of answered) replaceNote(await api(`${designPath()}/notes/${n.id}/done`, json("POST")));
   } finally {
     renderNotes();
     drawOverlay();
@@ -1218,7 +1218,7 @@ async function flushSaves() {
     clearTimeout(saveTimers.get(id));
     saveTimers.delete(id);
     const n = state.feedback.notes.find((x) => x.id === id);
-    if (n) await api(`${stylePath()}/notes/${id}`, json("PATCH", { text: n.text }));
+    if (n) await api(`${designPath()}/notes/${id}`, json("PATCH", { text: n.text }));
   }
 }
 
@@ -1229,8 +1229,8 @@ async function sendNotes() {
     await Promise.allSettled([...inFlight]);
     const blank = blankDrafts();
     /** @type {Round} */
-    const round = await api(`${stylePath()}/send`, json("POST"));
-    state.feedback = await api(`${stylePath()}/feedback`);
+    const round = await api(`${designPath()}/send`, json("POST"));
+    state.feedback = await api(`${designPath()}/feedback`);
     ui.sentText.textContent = `Sent round ${round.n}. ${
       blank ? `${blank} blank ${blank === 1 ? "note left as a draft" : "notes left as drafts"}. ` : ""
     }Tell Claude: check feedback`;
@@ -1248,7 +1248,7 @@ export function renderAll() {
   drawOverlay();
 }
 
-/** Now / Round N toggle: a round shows the sketch as it was when that round was sent. */
+/** Now / Round N toggle: a round shows the drawing as it was when that round was sent. */
 export function renderRounds() {
   if (!state.feedback.rounds.length) return ui.rounds.replaceChildren();
   /** @type {("now"|number)[]} */
@@ -1271,35 +1271,35 @@ async function setMode(mode) {
   showSent.clear();
   reopening.clear();
   reopenText.clear();
-  const style = state.style;
-  const path = `${stylePath()}/sketch.svg${mode === "now" ? "" : `?round=${mode}`}`;
+  const design = state.design;
+  const path = `${designPath()}/drawing.svg${mode === "now" ? "" : `?round=${mode}`}`;
   const svg = await api(path);
-  if (state.style !== style || state.mode !== mode) return;
-  showSketch(svg);
+  if (state.design !== design || state.mode !== mode) return;
+  showDrawing(svg);
   renderAll();
 }
 
 // ---------- live updates ----------
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** @type {{ style: string, sketch: number, feedback: number } | null} */
+/** @type {{ design: string, drawing: number, feedback: number } | null} */
 let lastStamp = null;
 
 /** Swap in a new drawing as soon as it arrives. Pins are re-placed on it, and the close-ups redrawn. */
-async function refreshSketch() {
-  const style = state.style;
-  const svg = await api(`${stylePath()}/sketch.svg`);
-  if (state.style !== style || state.mode !== "now") return;
-  showSketch(svg);
+async function refreshDrawing() {
+  const design = state.design;
+  const svg = await api(`${designPath()}/drawing.svg`);
+  if (state.design !== design || state.mode !== "now") return;
+  showDrawing(svg);
   renderNotes();
 }
 
 /** Take the file from disk, keeping any text the user is typing or hasn't saved yet. */
 async function refreshFeedback() {
-  const style = state.style;
+  const design = state.design;
   /** @type {Feedback} */
-  const fresh = await api(`${stylePath()}/feedback`);
-  if (state.style !== style) return;
+  const fresh = await api(`${designPath()}/feedback`);
+  if (state.design !== design) return;
   const before = new Map(state.feedback.notes.map((n) => [n.id, n]));
   const active = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement.dataset.id : undefined;
   const notes = fresh.notes.map((n) => {
@@ -1326,17 +1326,17 @@ let checking = Promise.resolve();
 
 /**
  * Act on a design's stamp: fetch whichever of the drawing and the notes has changed since the last one.
- * @param {string} style @param {{ sketch: number, feedback: number }} s
+ * @param {string} design @param {{ drawing: number, feedback: number }} s
  */
-function onStamp(style, s) {
+function onStamp(design, s) {
   checking = checking
     .then(async () => {
-      if (style !== state.style || state.loadFailed) return;
-      if (lastStamp?.style === style) {
-        if (s.sketch !== lastStamp.sketch && state.mode === "now") await refreshSketch();
+      if (design !== state.design || state.loadFailed) return;
+      if (lastStamp?.design === design) {
+        if (s.drawing !== lastStamp.drawing && state.mode === "now") await refreshDrawing();
         if (s.feedback !== lastStamp.feedback) await refreshFeedback();
       }
-      lastStamp = { style, ...s };
+      lastStamp = { design, ...s };
     })
     .catch(() => {}); // the status line already says what went wrong; the next stamp tries again
   return checking;
@@ -1344,20 +1344,20 @@ function onStamp(style, s) {
 
 /** @type {EventSource|null} the server's stream of changes for the design on screen */
 let live = null;
-let liveStyle = "";
+let liveDesign = "";
 
 /** Listen for changes to the design on screen. The server sends a stamp the moment a file changes. */
 function listen() {
-  if (live && liveStyle === state.style && live.readyState !== EventSource.CLOSED) return;
+  if (live && liveDesign === state.design && live.readyState !== EventSource.CLOSED) return;
   live?.close();
   live = null;
-  liveStyle = state.style;
-  if (!state.style) return;
-  const style = state.style;
-  live = new EventSource(`/api/styles${stylePath()}/events`);
+  liveDesign = state.design;
+  if (!state.design) return;
+  const design = state.design;
+  live = new EventSource(`/api/designs${designPath()}/events`);
   live.onmessage = (e) => {
     try {
-      onStamp(style, JSON.parse(e.data));
+      onStamp(design, JSON.parse(e.data));
     } catch {
       // not a stamp
     }
@@ -1370,13 +1370,13 @@ function listen() {
  */
 async function poll() {
   try {
-    const style = state.style;
-    if (style && state.loadFailed) {
-      await loadStyle(); // retry until the design loads (e.g. its feedback.json has been fixed)
-    } else if (style) {
+    const design = state.design;
+    if (design && state.loadFailed) {
+      await loadDesign(); // retry until the design loads (e.g. its feedback.json has been fixed)
+    } else if (design) {
       listen();
       if (live?.readyState !== EventSource.OPEN) {
-        await onStamp(style, await api(`${stylePath()}/stamp`, undefined, { keepStatus: true }));
+        await onStamp(design, await api(`${designPath()}/stamp`, undefined, { keepStatus: true }));
       }
     }
   } catch {
@@ -1403,7 +1403,7 @@ async function attachImages(n, files) {
       continue;
     }
     /** @type {{ path: string }} */
-    const r = await api(`${stylePath()}/notes/${n.id}/images`, { method: "POST", headers: { "content-type": f.type }, body: f });
+    const r = await api(`${designPath()}/notes/${n.id}/images`, { method: "POST", headers: { "content-type": f.type }, body: f });
     const local = state.feedback.notes.find((x) => x.id === n.id);
     if (local) replaceNote({ ...local, images: [...local.images, r.path] });
   }
@@ -1632,13 +1632,13 @@ ui.zoomIn.addEventListener("click", () => setZoom(state.zoom * 1.5));
 ui.zoomOut.addEventListener("click", () => setZoom(state.zoom / 1.5));
 ui.zoomFit.addEventListener("click", () => setZoom(1));
 ui.send.addEventListener("click", () => sendNotes().catch(() => {}));
-// The report shows what is on screen: the current sketch with every note, or the chosen round as sent.
+// The report shows what is on screen: the current drawing with every note, or the chosen round as sent.
 // The link is set as it is used, after pending saves, so the report never misses the last words typed.
 ui.report.addEventListener("click", (e) => {
   e.preventDefault();
   const q = settingsQuery();
   if (state.mode !== "now") q.set("round", String(state.mode));
-  const href = `/api/styles${stylePath()}/report${q.size ? `?${q}` : ""}`;
+  const href = `/api/designs${designPath()}/report${q.size ? `?${q}` : ""}`;
   const tab = window.open("", "_blank");
   flushSaves()
     .then(() => Promise.allSettled([...inFlight]))
@@ -1657,16 +1657,16 @@ ui.copyCheck.addEventListener("click", async () => {
     ui.copyCheck.textContent = "Copy failed";
   }
 });
-ui.stylePick.addEventListener("change", () => {
-  state.style = ui.stylePick.value;
+ui.designPick.addEventListener("change", () => {
+  state.design = ui.designPick.value;
   try {
-    localStorage.setItem(STORE_KEY, state.style);
+    localStorage.setItem(STORE_KEY, state.design);
   } catch {}
-  loadStyle().catch(() => {});
+  loadDesign().catch(() => {});
 });
 new ResizeObserver(() => layout()).observe(ui.scroll);
 
-export async function loadStyle() {
+export async function loadDesign() {
   steps.undo.length = 0;
   steps.redo.length = 0;
   updateHistoryButtons();
@@ -1678,23 +1678,23 @@ export async function loadStyle() {
   reopening.clear();
   reopenText.clear();
   ui.sentLine.hidden = true;
-  ui.styleName.textContent = state.style;
-  document.title = `${state.style} review`;
+  ui.designName.textContent = state.design;
+  document.title = `${state.design} review`;
   // Stamp first: anything that changes after it is picked up by the next poll.
-  const style = state.style;
+  const design = state.design;
   try {
-    const stampNow = await api(`${stylePath()}/stamp`);
-    const [svg, fb] = await Promise.all([api(`${stylePath()}/sketch.svg`), api(`${stylePath()}/feedback`)]);
-    if (style !== state.style) return; // the user picked another style meanwhile
-    lastStamp = { style, ...stampNow };
+    const stampNow = await api(`${designPath()}/stamp`);
+    const [svg, fb] = await Promise.all([api(`${designPath()}/drawing.svg`), api(`${designPath()}/feedback`)]);
+    if (design !== state.design) return; // the user picked another design meanwhile
+    lastStamp = { design, ...stampNow };
     state.loadFailed = false;
     state.feedback = fb;
-    showSketch(svg);
+    showDrawing(svg);
     renderAll();
     listen();
   } catch {
-    if (style !== state.style) return;
-    // Show nothing of the previous style; the status line keeps the error and the poll retries.
+    if (design !== state.design) return;
+    // Show nothing of the previous design; the status line keeps the error and the poll retries.
     state.loadFailed = true;
     state.svg = null;
     state.pinnable = false;
@@ -1702,33 +1702,33 @@ export async function loadStyle() {
     ui.sheet.replaceChildren();
     ui.rounds.replaceChildren();
     ui.notes.replaceChildren();
-    setMatMessage(`Couldn't load ${style}. The page retries every 2 seconds.`);
+    setMatMessage(`Couldn't load ${design}. The page retries every 2 seconds.`);
     updateSend();
   }
 }
 
 /** Fill the design picker from the folder as it is now, so a design added since shows up. */
-async function loadStyles() {
+async function loadDesigns() {
   /** @type {string[]} */
-  const styles = await api("", undefined, { keepStatus: true });
-  if (styles.join("\n") === state.styles.join("\n")) return;
-  state.styles = styles;
-  ui.stylePick.replaceChildren(
-    ...styles.map((s) => {
+  const designs = await api("", undefined, { keepStatus: true });
+  if (designs.join("\n") === state.designs.join("\n")) return;
+  state.designs = designs;
+  ui.designPick.replaceChildren(
+    ...designs.map((s) => {
       const o = document.createElement("option");
       o.value = o.textContent = s;
       return o;
     }),
   );
-  if (styles.includes(state.style)) ui.stylePick.value = state.style;
+  if (designs.includes(state.design)) ui.designPick.value = state.design;
 }
-ui.stylePick.addEventListener("pointerdown", () => loadStyles().catch(() => {}));
-ui.stylePick.addEventListener("focus", () => loadStyles().catch(() => {}));
+ui.designPick.addEventListener("pointerdown", () => loadDesigns().catch(() => {}));
+ui.designPick.addEventListener("focus", () => loadDesigns().catch(() => {}));
 
 async function init() {
   initSettings();
-  await loadStyles();
-  if (!state.styles.length) {
+  await loadDesigns();
+  if (!state.designs.length) {
     setMatMessage("No designs here yet. Add a folder with a drawing in it (SVG, PNG, JPEG, WebP or PDF).");
     return;
   }
@@ -1738,11 +1738,11 @@ async function init() {
   } catch {}
   // A link back from a report names its design; otherwise the one last looked at.
   const asked = new URLSearchParams(location.search).get("design");
-  const pick = [asked, saved].find((s) => s && state.styles.includes(s));
-  state.style = pick ?? state.styles[0];
+  const pick = [asked, saved].find((s) => s && state.designs.includes(s));
+  state.design = pick ?? state.designs[0];
   if (asked) history.replaceState(null, "", location.pathname);
-  ui.stylePick.value = state.style;
-  await loadStyle();
+  ui.designPick.value = state.design;
+  await loadDesign();
 }
 
 init()

@@ -52,7 +52,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     cpSync(join(repo, "examples", "tee-crew-001"), join(root, "tee"), { recursive: true });
     mkdirSync(join(root, "board"));
     writeFileSync(join(root, "board", "board.png"), png(800, 600));
-    server = createReviewServer({ stylesDir: root, pageDir: join(repo, "src", "page") });
+    server = createReviewServer({ designsDir: root, pageDir: join(repo, "src", "page") });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     base = `http://localhost:${(server.address() as AddressInfo).port}`;
     page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -70,9 +70,9 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
 
   async function open(design: string): Promise<void> {
     await page.goto(base);
-    await page.selectOption("#stylePick", design);
+    await page.selectOption("#designPick", design);
     await page.waitForSelector("#sheet svg");
-    await expect.poll(() => page.locator("#styleName").textContent()).toBe(design);
+    await expect.poll(() => page.locator("#designName").textContent()).toBe(design);
   }
 
   /** A point on the front view, as fractions of its box. */
@@ -146,7 +146,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
     await page.click("#send");
     await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
-    await page.route("**/sketch.svg?round=1", async (route) => {
+    await page.route("**/drawing.svg?round=1", async (route) => {
       await new Promise((r) => setTimeout(r, 400));
       await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect id="late" width="1" height="1"/></svg>' });
     });
@@ -164,7 +164,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator(".note").count()).toBe(1);
     await page.keyboard.type("see this");
     await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
-    const r = await fetch(`${base}/api/styles/tee/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(40, 40) });
+    const r = await fetch(`${base}/api/designs/tee/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(40, 40) });
     expect(r.status).toBe(201);
     await expect.poll(() => page.locator(".note-images img").count()).toBe(1);
     await page.click(".note-image-remove");
@@ -291,8 +291,8 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     // The click area is scaled to the sheet: 800 wide instead of 420.
     expect(target.size?.[0]).toBeCloseTo(53.33, 1);
     await page.keyboard.type("crop this");
-    const report = await (await fetch(`${base}/api/styles/board/report`)).text();
-    await expect.poll(async () => (await (await fetch(`${base}/api/styles/board/report`)).text()).includes("crop this")).toBe(true);
+    const report = await (await fetch(`${base}/api/designs/board/report`)).text();
+    await expect.poll(async () => (await (await fetch(`${base}/api/designs/board/report`)).text()).includes("crop this")).toBe(true);
     expect(report).toContain('viewBox="0 0 800 600"');
   }, 30000);
 
@@ -536,10 +536,10 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
 
   it("the report leads back to the design it came from", async () => {
     // "tee" is not the first design, so landing on it shows the link carried its name.
-    await page.goto(`${base}/api/styles/tee/report`);
+    await page.goto(`${base}/api/designs/tee/report`);
     await page.getByRole("link", { name: "Back to the drawing" }).click();
     await page.waitForSelector("#sheet svg");
-    await expect.poll(() => page.locator("#styleName").textContent()).toBe("tee");
+    await expect.poll(() => page.locator("#designName").textContent()).toBe("tee");
     expect(new URL(page.url()).search).toBe("");
   }, 30000);
 
@@ -551,7 +551,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
         '<foreignObject width="10" height="10"><iframe xmlns="http://www.w3.org/1999/xhtml" srcdoc="&lt;script&gt;parent.document.title=\'PWNED\'&lt;/script&gt;"></iframe></foreignObject>' +
         "<image href=\"nope.png\" onerror=document.title='PWNED' /></svg>",
     );
-    await page.goto(`${base}/api/styles/evil/report`);
+    await page.goto(`${base}/api/designs/evil/report`);
     await page.waitForTimeout(500);
     expect(await page.title()).toBe("evil review report");
     // The one script the report does carry still runs: the print button.
@@ -564,7 +564,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
       join(root, "evil", "feedback", "round-1.svg"),
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>document.documentElement.setAttribute("data-pwned", "1")</script></svg>',
     );
-    await page.goto(`${base}/api/styles/evil/files/feedback/round-1.svg`);
+    await page.goto(`${base}/api/designs/evil/files/feedback/round-1.svg`);
     await page.waitForTimeout(500);
     expect(await page.locator("svg[data-pwned]").count()).toBe(0);
   }, 30000);

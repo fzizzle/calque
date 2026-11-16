@@ -38,21 +38,21 @@ if (args.includes("--help") || args.includes("-h")) {
 } else {
   const dir = option(args, "--dir") ?? process.env.CALQUE_DIR ?? "styles";
   const [cmd, ...rest] = args;
-  const stylesDir = resolve(dir);
+  const designsDir = resolve(dir);
 
   if (!cmd || !["review", "feedback", "report"].includes(cmd) || !dir) {
     console.error(USAGE);
     process.exitCode = 2;
-  } else if (!existsSync(stylesDir)) {
-    console.error(`No folder ${stylesDir}. Pass --dir <folder> or set CALQUE_DIR.`);
+  } else if (!existsSync(designsDir)) {
+    console.error(`No folder ${designsDir}. Pass --dir <folder> or set CALQUE_DIR.`);
     process.exitCode = 2;
   } else if (cmd === "review") {
     const port = Number(option(rest, "--port") ?? process.env.PORT ?? 4800);
     if (rest.length || !(Number.isInteger(port) && port >= 0 && port < 65536)) {
       console.error(USAGE);
       process.exitCode = 2;
-    } else runReview(stylesDir, port);
-  } else if (cmd === "feedback" && rest[0] === "wait") process.exitCode = await runFeedbackWait(rest.slice(1), undefined, stylesDir);
-  else if (cmd === "feedback") process.exitCode = runFeedbackCli(rest, undefined, stylesDir);
-  else process.exitCode = runReportCli(rest, undefined, { styles: stylesDir, out: resolve("out/calque") });
+    } else runReview(designsDir, port);
+  } else if (cmd === "feedback" && rest[0] === "wait") process.exitCode = await runFeedbackWait(rest.slice(1), undefined, designsDir);
+  else if (cmd === "feedback") process.exitCode = runFeedbackCli(rest, undefined, designsDir);
+  else process.exitCode = runReportCli(rest, undefined, { designs: designsDir, out: resolve("out/calque") });
 }

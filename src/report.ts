@@ -8,8 +8,8 @@ import { locationLabel, multiply, partLabel, placedRect, placeTarget } from "./p
 import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } from "./store";
 
 /**
- * The review report: one self-contained HTML page for a style, laid out from the notes pinned on
- * its sketch. It holds the sheet with numbered marks, an index, and one entry per note with a
+ * The review report: one self-contained HTML page for a design, laid out from the notes pinned on
+ * its drawing. It holds the sheet with numbered marks, an index, and one entry per note with a
  * close-up, the note, its reference images and the conversation. It prints to PDF from a browser.
  */
 
@@ -66,8 +66,8 @@ function parseTransform(value: string): Matrix | null {
 }
 
 /**
- * Garment mm → sheet mm for each view group (`<g id="front">`, `<g id="back">`) in a sketch, read
- * from the transforms of the groups around it. A view is left out when it isn't in the sketch or
+ * Garment mm → sheet mm for each view group (`<g id="front">`, `<g id="back">`) in a drawing, read
+ * from the transforms of the groups around it. A view is left out when it isn't in the drawing or
  * its transforms can't be read; its notes then fall back to the sheet position they recorded.
  */
 export function viewMatrices(svg: string): Partial<Record<"front" | "back", Matrix>> {
@@ -94,9 +94,9 @@ export function viewMatrices(svg: string): Partial<Record<"front" | "back", Matr
 function splitSvg(svg: string): { viewBox: Rect; inner: string } {
   const open = /<svg\b[^>]*>/.exec(svg);
   const close = svg.lastIndexOf("</svg>");
-  if (!open || close < 0) throw new ReportError("The sketch is not an SVG.");
+  if (!open || close < 0) throw new ReportError("The drawing is not an SVG.");
   const vb = /\bviewBox="([^"]*)"/.exec(open[0])?.[1].split(/[\s,]+/).map(Number);
-  if (!vb || vb.length !== 4 || vb.some(Number.isNaN)) throw new ReportError("The sketch has no viewBox.");
+  if (!vb || vb.length !== 4 || vb.some(Number.isNaN)) throw new ReportError("The drawing has no viewBox.");
   return { viewBox: vb as Rect, inner: svg.slice(open.index + open[0].length, close) };
 }
 
@@ -147,10 +147,10 @@ const day = (iso: string): string => iso.slice(0, 10);
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" };
 
 export type ReportInput = {
-  style: string;
+  design: string;
   feedback: FeedbackFile;
-  /** The sheet the marks are drawn on: the current sketch, or a round's snapshot. */
-  sketchSvg: string;
+  /** The sheet the marks are drawn on: the current drawing, or a round's snapshot. */
+  drawingSvg: string;
   /** Only this round's notes, placed where they were recorded on that round's snapshot. */
   round?: number;
   /** A note image as a data URI, or null when it can't be read. */
@@ -164,9 +164,9 @@ export type ReportInput = {
 };
 
 export function renderReport(input: ReportInput): string {
-  const { style, feedback, round } = input;
-  const { viewBox, inner } = splitSvg(input.sketchSvg);
-  const views = round === undefined ? viewMatrices(input.sketchSvg) : {};
+  const { design, feedback, round } = input;
+  const { viewBox, inner } = splitSvg(input.drawingSvg);
+  const views = round === undefined ? viewMatrices(input.drawingSvg) : {};
   const inRound = round === undefined ? feedback.notes : notesInRound(feedback, round);
   const notes = inRound.filter(hasContent);
   const blank = inRound.length - notes.length;
@@ -213,7 +213,7 @@ export function renderReport(input: ReportInput): string {
   // The title block, like the one on a drawing: what was reported, when, and how the notes stand.
   const sentAt = round === undefined ? undefined : feedback.rounds.find((r) => r.n === round)?.sentAt;
   const cells: [string, string][] = [
-    ["Drawing", round === undefined ? "Current sketch" : `Round ${round}${sentAt ? `, sent ${day(sentAt)}` : ""}`],
+    ["Drawing", round === undefined ? "Current drawing" : `Round ${round}${sentAt ? `, sent ${day(sentAt)}` : ""}`],
     ["Made", day(input.now)],
     ["Notes", String(notes.length)],
     ...(Object.keys(STATUS_WORD) as Status[])
@@ -268,7 +268,7 @@ export function renderReport(input: ReportInput): string {
     .join("");
 
   const sheet =
-    `<svg class="rp-sheet" viewBox="${viewBox.join(" ")}" role="img" aria-label="Sketch of ${esc(style)} with numbered notes">` +
+    `<svg class="rp-sheet" viewBox="${viewBox.join(" ")}" role="img" aria-label="Drawing of ${esc(design)} with numbered notes">` +
     `<g id="rp-sheet">${inner}</g>${notes.map((n) => marks(n, placed.get(n.id)!, pinR, unit)).join("")}</svg>`;
 
   const look = input.look ?? {};
@@ -284,7 +284,7 @@ export function renderReport(input: ReportInput): string {
 <meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}"/>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>${esc(style)} review report</title>
+<title>${esc(design)} review report</title>
 <style>${reportCss()}</style>
 </head>
 <body class="mat-surface">
@@ -292,7 +292,7 @@ export function renderReport(input: ReportInput): string {
     input.backHref ? `<a class="btn btn-icon" href="${esc(input.backHref)}" title="Back to the drawing" aria-label="Back to the drawing">${ICON_BACK}</a>` : ""
   }<button class="btn btn-icon" type="button" id="rp-print" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
 <article class="rp-page">
-<header class="rp-head"><div><h1>${esc(style)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
+<header class="rp-head"><div><h1>${esc(design)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
 <section class="rp-overview">${sheet}</section>
 ${notes.length ? `<table class="rp-index"><thead><tr><th>No.</th><th>Where</th><th>Note</th><th>Status</th></tr></thead><tbody>${index}</tbody></table>` : `<p class="rp-empty">No notes to report.</p>`}
 ${defs}
@@ -310,25 +310,25 @@ function firstLine(n: Note): string {
   return line.length > 90 ? `${line.slice(0, 89)}…` : line;
 }
 
-/** Build a style's report from disk. `round` reports that round on its own snapshot. */
-export function buildReport(styleDir: string, style: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
-  const feedback = readFeedback(styleDir);
-  const drawing = opts.round === undefined ? drawingOf(styleDir) : snapshotOf(styleDir, feedback, opts.round);
-  if (!drawing) throw new ReportError(`No round ${opts.round} for ${style}.`);
+/** Build a design's report from disk. `round` reports that round on its own snapshot. */
+export function buildReport(designDir: string, design: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
+  const feedback = readFeedback(designDir);
+  const drawing = opts.round === undefined ? drawingOf(designDir) : snapshotOf(designDir, feedback, opts.round);
+  if (!drawing) throw new ReportError(`No round ${opts.round} for ${design}.`);
   const image = (rel: string): string | null => {
-    const path = feedbackFilePath(styleDir, rel);
+    const path = feedbackFilePath(designDir, rel);
     const type = path && MIME[extname(path).toLowerCase()];
     return path && type ? `data:${type};base64,${readFileSync(path).toString("base64")}` : null;
   };
   const snapshot = (r: number): string | null => {
     try {
-      const d = snapshotOf(styleDir, feedback, r);
+      const d = snapshotOf(designDir, feedback, r);
       return d ? sheetSvg(d) : null;
     } catch {
       return null; // a snapshot that is gone or unreadable only costs the "as sent" close-up
     }
   };
-  return renderReport({ style, feedback, sketchSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
+  return renderReport({ design, feedback, drawingSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
 }
 
 const ICON_BACK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;
@@ -337,7 +337,7 @@ const LOGO = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><re
 
 // The report shares the page's look (theme.css): the mat, a vellum bar, and the report itself as a
 // sheet of paper. The paper is always light, whatever the theme. Archivo is embedded (Latin only),
-// so the file stands alone. Every class is prefixed so the sketch's own class names can't collide.
+// so the file stands alone. Every class is prefixed so the drawing's own class names can't collide.
 const PRINT_SCRIPT = 'document.getElementById("rp-print").addEventListener("click",()=>print())';
 
 /** The report may run only its own print script, by hash, so a drawing pasted into it can run nothing. */

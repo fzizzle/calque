@@ -22,15 +22,15 @@ import {
   feedbackFilePath,
   IMAGE_TYPES,
   isAreaShot,
-  listStyles,
+  listDesigns,
   readFeedback,
   removeFeedbackFile,
   removeNoteFiles,
-  resolveStyle,
+  resolveDesign,
   saveAreaShot,
   saveImage,
   snapshotOf,
-  snapshotSketch,
+  snapshotDrawing,
   stamp,
   updateFeedback,
   type ImageType,
@@ -183,7 +183,7 @@ function noteOf(f: FeedbackFile, id: string): Note {
 
 const FEEDBACK_STATUS = { "not-found": 404, "wrong-status": 409, empty: 409, invalid: 400 } as const;
 
-export function createReviewServer(opts: { stylesDir: string; pageDir: string; now?: () => string }): Server {
+export function createReviewServer(opts: { designsDir: string; pageDir: string; now?: () => string }): Server {
   const now = opts.now ?? (() => new Date().toISOString());
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -207,17 +207,17 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
       return sendFile(res, join(opts.pageDir, "fonts", seg[2]));
     }
 
-    if (seg[0] !== "api" || seg[1] !== "styles") throw new HttpError(404, "Not found.");
-    if (seg.length === 2 && method === "GET") return send(res, 200, listStyles(opts.stylesDir));
+    if (seg[0] !== "api" || seg[1] !== "designs") throw new HttpError(404, "Not found.");
+    if (seg.length === 2 && method === "GET") return send(res, 200, listDesigns(opts.designsDir));
 
-    const dir = resolveStyle(opts.stylesDir, seg[2] ?? "");
-    if (!dir) throw new HttpError(404, "No such style.");
+    const dir = resolveDesign(opts.designsDir, seg[2] ?? "");
+    if (!dir) throw new HttpError(404, "No such design.");
     const rest = seg.slice(3);
     const route = `${method} ${rest.map((s, i) => (rest[i - 1] === "notes" ? ":id" : s)).join("/")}`;
     const id = rest[1];
 
     switch (route) {
-      case "GET sketch.svg": {
+      case "GET drawing.svg": {
         // The drawing as one SVG sheet, whatever file it is; `?round=N` gives it as that round was sent.
         const round = roundParam(url);
         const drawing = round === undefined ? drawingOf(dir) : snapshotOf(dir, readFeedback(dir), round);
@@ -296,7 +296,7 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
         updateFeedback(dir, (f) => {
           const r = sendDrafts(f, now(), drawingOf(dir).ext);
           // Taken before the round is written: a round never exists without its snapshot.
-          snapshotSketch(dir, r.round.n);
+          snapshotDrawing(dir, r.round.n);
           round = r.round;
           return r.file;
         });
