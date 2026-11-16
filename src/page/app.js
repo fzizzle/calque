@@ -895,16 +895,15 @@ export function renderNotes() {
   updateSend();
 }
 
+/** Same rule as `isBlank` in src/feedback.ts, which the page can't import. @param {Note} n */
+const isBlank = (n) => !n.text.trim() && n.thread.length === 0 && !n.images.some((p) => !/-area\.png$/.test(p));
+
+const blankDrafts = () => state.feedback.notes.filter((n) => n.status === "draft" && isBlank(n)).length;
+
 function updateSend() {
-  const drafts = state.feedback.notes.filter((n) => n.status === "draft");
-  const blank = drafts.find((n) => n.thread.length === 0 && !n.text.trim());
-  ui.send.disabled = drafts.length === 0 || !!blank;
-  ui.send.textContent =
-    drafts.length === 0
-      ? "Nothing to send"
-      : blank
-        ? `Note ${blank.id.slice(1)} has no text yet`
-        : `Send ${drafts.length} ${drafts.length === 1 ? "note" : "notes"}`;
+  const ready = state.feedback.notes.filter((n) => n.status === "draft" && !isBlank(n)).length;
+  ui.send.disabled = ready === 0;
+  ui.send.textContent = ready === 0 ? "Nothing to send" : `Send ${ready} ${ready === 1 ? "note" : "notes"}`;
 }
 
 /** @param {string|null} id @param {"pin"|"note"} from */
@@ -1048,10 +1047,13 @@ async function sendNotes() {
   try {
     await flushSaves();
     await Promise.allSettled([...inFlight]);
+    const blank = blankDrafts();
     /** @type {Round} */
     const round = await api(`${stylePath()}/send`, json("POST"));
     state.feedback = await api(`${stylePath()}/feedback`);
-    ui.sentText.textContent = `Sent round ${round.n}. Tell Claude: check feedback`;
+    ui.sentText.textContent = `Sent round ${round.n}. ${
+      blank ? `${blank} blank ${blank === 1 ? "note left as a draft" : "notes left as drafts"}. ` : ""
+    }Tell Claude: check feedback`;
     ui.sentLine.hidden = false;
     ui.copyCheck.textContent = "Copy";
     renderAll();

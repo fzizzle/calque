@@ -5,6 +5,7 @@ import {
   editDraft,
   emptyFeedback,
   FeedbackError,
+  isBlank,
   markDone,
   parseFeedback,
   pending,
@@ -76,6 +77,21 @@ describe("feedback model", () => {
   it("deleteDraft removes only drafts", () => {
     expect(deleteDraft(file(note("n1", "draft")), "n1").notes).toEqual([]);
     expect(code(() => deleteDraft(file(note("n1", "sent", 1)), "n1"))).toBe("wrong-status");
+  });
+
+  it("sendDrafts leaves blank drafts behind", () => {
+    const blank = { ...note("n2", "draft"), text: "  ", images: ["feedback/n2-area.png"] };
+    const picture = { ...note("n3", "draft"), text: "", images: ["feedback/n3-area.png", "feedback/n3-1.png"] };
+    const { file: f } = sendDrafts(file(note("n1", "draft"), blank, picture), NOW);
+    expect(f.notes[0]).toMatchObject({ status: "sent", round: 1 });
+    expect(f.notes[1]).toEqual(blank);
+    expect(f.notes[2]).toMatchObject({ status: "sent", round: 1 });
+    expect(code(() => sendDrafts(file(blank), NOW))).toBe("empty");
+  });
+
+  it("isBlank: no words, no conversation, no image of the user's own", () => {
+    expect(isBlank({ ...note("n1", "draft"), text: " \n" })).toBe(true);
+    expect(isBlank({ ...note("n1", "draft"), text: "", thread: [{ by: "user", at: NOW, text: "still wrong" }] })).toBe(false);
   });
 
   it("sendDrafts makes one round from all drafts", () => {

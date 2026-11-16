@@ -151,7 +151,7 @@ export function saveAreaShot(styleDir: string, noteId: string, bytes: Buffer): s
 }
 
 /** True for a path saveAreaShot made. */
-export const isAreaShot = (path: string): boolean => /-area\.png$/.test(path);
+export { isAreaShot } from "./feedback";
 
 function mtime(path: string): number {
   return existsSync(path) ? statSync(path).mtimeMs : 0;

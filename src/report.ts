@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sheetSvg } from "./drawing";
-import { notesInRound, type FeedbackFile, type Note, type Status } from "./feedback";
+import { isBlank, notesInRound, type FeedbackFile, type Note, type Status } from "./feedback";
 import { locationLabel, multiply, partLabel, placedRect, placeTarget } from "./page/geometry.js";
 import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } from "./store";
 
@@ -110,7 +110,7 @@ const STATUS_WORD: Record<Status, string> = {
 
 const noteNo = (n: Note): string => n.id.slice(1);
 /** A note worth reporting: it says something, shows something, or has a conversation. */
-const hasContent = (n: Note): boolean => n.text.trim() !== "" || n.thread.length > 0 || n.images.some((p) => !isAreaShot(p));
+const hasContent = (n: Note): boolean => !isBlank(n);
 
 
 /**

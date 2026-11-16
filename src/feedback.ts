@@ -142,12 +142,20 @@ export function deleteDraft(f: FeedbackFile, id: string): FeedbackFile {
   return { ...f, notes: f.notes.filter((n) => n.id !== id) };
 }
 
-/** `ext` is the drawing's file type, so the round's snapshot keeps it. */
+export const isAreaShot = (path: string): boolean => /-area\.png$/.test(path);
+
+/** No words, no conversation and no image of the user's own (the area screenshot is made for them). */
+export function isBlank(n: Note): boolean {
+  return n.text.trim() === "" && n.thread.length === 0 && !n.images.some((p) => !isAreaShot(p));
+}
+
+/** `ext` is the drawing's file type, so the round's snapshot keeps it. Blank drafts stay drafts. */
 export function sendDrafts(f: FeedbackFile, now: string, ext = "svg"): { file: FeedbackFile; round: Round } {
-  if (!f.notes.some((n) => n.status === "draft")) throw new FeedbackError("empty", "Nothing to send.");
+  const sendable = (x: Note): boolean => x.status === "draft" && !isBlank(x);
+  if (!f.notes.some(sendable)) throw new FeedbackError("empty", "Nothing to send.");
   const n = f.rounds.reduce((m, r) => Math.max(m, r.n), 0) + 1;
   const round: Round = { n, sentAt: now, sketchSnapshot: `feedback/round-${n}.${ext}` };
-  const notes = f.notes.map((x) => (x.status === "draft" ? { ...x, status: "sent" as const, round: n, rounds: [...x.rounds, n] } : x));
+  const notes = f.notes.map((x) => (sendable(x) ? { ...x, status: "sent" as const, round: n, rounds: [...x.rounds, n] } : x));
   return { file: { ...f, rounds: [...f.rounds, round], notes }, round };
 }
 
