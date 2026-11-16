@@ -667,16 +667,25 @@ function threadEl(n) {
   return ol;
 }
 
+function trySend() {
+  if (!ui.send.disabled && state.mode === "now") sendNotes().catch(() => {});
+}
+
 /** @param {Note} n */
 function draftArea(n) {
   const ta = /** @type {HTMLTextAreaElement} */ (h("textarea"));
   ta.value = n.text;
   ta.placeholder = "What's wrong here? Paste or drop an image to attach it.";
-  ta.enterKeyHint = "send";
+  ta.enterKeyHint = "done";
   ta.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-    e.preventDefault(); // Enter sends; Shift+Enter makes a new line
-    if (!ui.send.disabled) sendNotes().catch(() => {});
+    if (e.key !== "Enter" || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      trySend();
+    } else if (!e.shiftKey) {
+      e.preventDefault(); // Enter finishes the note; Shift+Enter makes a new line
+      ta.blur();
+    }
   });
   ta.setAttribute("aria-label", `Note ${n.id.slice(1)}`);
   ta.dataset.id = n.id;
@@ -779,7 +788,7 @@ function noteEl(n) {
   where.append(h("span", "word", WORD[n.status]));
   body.append(where, h("p", "note-loc", locationLabel(n.target)), thumbEl(n));
   if (n.status === "draft" && n.thread.length === 0) {
-    body.append(draftArea(n), h("p", "note-hint", "Enter sends it. Shift+Enter starts a new line."));
+    body.append(draftArea(n), h("p", "note-hint", "Enter finishes the note, Shift+Enter starts a new line. Ctrl+Enter sends."));
   }
   else if (n.text) body.append(h("p", "note-text", n.text));
   body.append(imagesEl(n), threadEl(n));
@@ -1378,6 +1387,11 @@ document.addEventListener("keydown", (e) => {
   }
   if (isTyping(e.target) || e.altKey) return;
   const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === "Enter") {
+    e.preventDefault();
+    trySend();
+    return;
+  }
   if (e.key === " " && !mod) {
     e.preventDefault(); // no page scroll, no button press
     if (!state.spaceHeld) {

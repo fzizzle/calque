@@ -32,7 +32,8 @@ This opens the review page at http://localhost:4800 (`--port` or `PORT` changes 
 - Scroll over the drawing to zoom. To move around, use the Pan tool, hold Space and drag, or drag with the middle button.
 - Click a note's bubble and press Delete to remove it. Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) cover pinning and deleting.
 - Paste or drop an image into a note to attach a reference.
-- Press **Send** to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them, with the notes that went out in that round.
+- Enter finishes a note; Shift+Enter starts a new line.
+- Press **Send** (or Ctrl+Enter) to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them, with the notes that went out in that round.
 - **Open report** shows the report for what is on screen, in the page's colours. Print it from the browser to get a PDF.
 - Click **calque** at the top left (or press Ctrl+,) for settings: light, dark or match the system, the colour, and the text size. They are kept in the browser.
 

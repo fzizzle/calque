@@ -193,6 +193,32 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(readFeedback(join(root, "tee")).notes.length).toBe(1);
   }, 30000);
 
+  it("Enter finishes a note and Ctrl+Enter sends the round", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("one");
+    await page.keyboard.press("Enter");
+    const first = page.locator('.note textarea[data-id="n1"]');
+    expect(await first.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(false);
+    expect(await first.inputValue()).toBe("one");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("one");
+    expect(readFeedback(join(root, "tee")).rounds).toEqual([]);
+
+    const b = await onFront(0.6, 0.6);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    await page.keyboard.type("two");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("more");
+    expect(await page.locator('.note textarea[data-id="n2"]').inputValue()).toBe("two\nmore");
+    await page.keyboard.press("Control+Enter");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(2);
+    expect(readFeedback(join(root, "tee")).rounds).toHaveLength(1);
+    expect(await page.locator(".note-hint").count()).toBe(0);
+  }, 30000);
+
   it("the wheel over the drawing zooms in on the spot under the cursor", async () => {
     await open("tee");
     const at = await onFront(0.5, 0.5);
