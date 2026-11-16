@@ -589,8 +589,9 @@ function hotPin(id) {
 
 // ---------- notes panel ----------
 
+/** @type {{ title: string, has: (n: Note) => boolean, closed?: boolean, bulk?: boolean }[]} */
 const GROUPS = [
-  { title: "Waiting for you", has: (/** @type {Note} */ n) => n.status === "answered" },
+  { title: "Waiting for you", has: (/** @type {Note} */ n) => n.status === "answered", bulk: true },
   { title: "Drafts", has: (/** @type {Note} */ n) => n.status === "draft" },
   { title: "Sent", has: (/** @type {Note} */ n) => n.status === "sent" },
   { title: "Done and won't fix", has: (/** @type {Note} */ n) => n.status === "done" || n.status === "wontfix", closed: true },
@@ -905,6 +906,7 @@ export function renderNotes() {
     if (head.dataset.title !== title) {
       head.dataset.title = title;
       head.replaceChildren(g.title, h("span", "count", String(list.length)));
+      if (g.bulk && list.length > 1) head.append(button("Mark all done", () => markAllDone().catch(() => {})));
       head.setAttribute("aria-label", title);
     }
     arrange(group, head.nextElementSibling, list.map((n) => /** @type {{ el: HTMLElement }} */ (noteEls.get(n.id)).el));
@@ -1112,6 +1114,17 @@ async function markDone(n) {
   replaceNote(await api(`${stylePath()}/notes/${n.id}/done`, json("POST")));
   renderNotes();
   drawOverlay();
+}
+
+/** Close every answered note on show, one after the other; the first failure stops it. */
+async function markAllDone() {
+  const answered = visibleNotes().filter((n) => n.status === "answered");
+  try {
+    for (const n of answered) replaceNote(await api(`${stylePath()}/notes/${n.id}/done`, json("POST")));
+  } finally {
+    renderNotes();
+    drawOverlay();
+  }
 }
 
 async function flushSaves() {

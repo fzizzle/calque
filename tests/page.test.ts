@@ -150,6 +150,34 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await page.locator("#sentText").textContent()).toContain("1 blank note left as a draft");
   }, 30000);
 
+  it("Mark all done closes every answered note", async () => {
+    await open("tee");
+    const dir = join(root, "tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("first");
+    const b = await onFront(0.6, 0.6);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    await page.keyboard.type("second");
+    await expect.poll(() => page.locator("#send").textContent()).toBe("Send 2 notes");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(2);
+
+    updateFeedback(dir, (f) => reply(f, "n1", { text: "Done." }, new Date().toISOString()));
+    await expect.poll(() => page.locator('.note[data-status="answered"]').count()).toBe(1);
+    // A single note has its own button.
+    expect(await page.locator("text=Mark all done").count()).toBe(0);
+
+    updateFeedback(dir, (f) => reply(f, "n2", { text: "Done." }, new Date().toISOString()));
+    await expect.poll(() => page.locator('.note[data-status="answered"]').count()).toBe(2);
+    await page.click("text=Mark all done");
+    await expect.poll(() => page.locator('.note[data-status="done"]').count()).toBe(2);
+    expect(readFeedback(dir).notes.map((n) => n.status)).toEqual(["done", "done"]);
+    expect(await page.locator("text=Mark all done").count()).toBe(0);
+  }, 30000);
+
   it("drag marks an area, and a reply elsewhere doesn't disturb typing", async () => {
     await open("tee");
     const a = await onFront(0.3, 0.3);
