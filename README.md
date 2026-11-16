@@ -26,7 +26,7 @@ npm install --save-dev github:fzizzle/calque
 npx calque review --dir designs
 ```
 
-This opens the review page at http://localhost:4800 (`--port` or `PORT` changes it).
+This serves the review page at http://localhost:4800; open it in a browser (`--port` or `PORT` changes it).
 
 - Click the drawing to pin a note, or drag to mark an area.
 - Scroll over the drawing to zoom. To move around, use the Pan tool, hold Space and drag, or drag with the middle button.
