@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -254,6 +255,7 @@ export function renderReport(input: ReportInput): string {
   return `<!doctype html>
 <html lang="en"${attrs}>
 <head>
+<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}"/>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>${esc(style)} review report</title>
@@ -262,13 +264,14 @@ export function renderReport(input: ReportInput): string {
 <body class="mat-surface">
 <nav class="rp-bar vellum"><span class="rp-brand">${LOGO}<span class="head-style">calque</span></span>${
     input.backHref ? `<a class="btn btn-icon" href="${esc(input.backHref)}" title="Back to the drawing" aria-label="Back to the drawing">${ICON_BACK}</a>` : ""
-  }<button class="btn btn-icon" type="button" onclick="print()" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
+  }<button class="btn btn-icon" type="button" id="rp-print" title="Print or save as PDF" aria-label="Print or save as PDF">${ICON_PRINT}</button></nav>
 <article class="rp-page">
 <header class="rp-head"><div><h1>${esc(style)}</h1><p class="rp-kind">Review report</p></div><div class="rp-block">${block}</div></header>
 <section class="rp-overview">${sheet}</section>
 ${notes.length ? `<table class="rp-index"><thead><tr><th>No.</th><th>Where</th><th>Note</th><th>Status</th></tr></thead><tbody>${index}</tbody></table>` : `<p class="rp-empty">No notes to report.</p>`}
 <section class="rp-notes">${entries}</section>
 </article>
+<script>${PRINT_SCRIPT}</script>
 </body>
 </html>
 `;
@@ -300,6 +303,11 @@ const LOGO = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><re
 // The report shares the page's look (theme.css): the mat, a vellum bar, and the report itself as a
 // sheet of paper. The paper is always light, whatever the theme. Archivo is embedded (Latin only),
 // so the file stands alone. Every class is prefixed so the sketch's own class names can't collide.
+const PRINT_SCRIPT = 'document.getElementById("rp-print").addEventListener("click",()=>print())';
+
+/** The report may run only its own print script, by hash, so a drawing pasted into it can run nothing. */
+export const REPORT_CSP = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'sha256-${createHash("sha256").update(PRINT_SCRIPT).digest("base64")}'; base-uri 'none'; form-action 'none'`;
+
 const PAGE_DIR = fileURLToPath(new URL("./page/", import.meta.url));
 let css: string | undefined;
 

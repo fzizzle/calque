@@ -119,8 +119,17 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+/** An SVG opened on its own is a document with this origin's powers; this leaves it a picture. */
+const SVG_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox";
+
 function sendFile(res: ServerResponse, path: string): void {
-  res.writeHead(200, { "content-type": MIME[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" });
+  const ext = extname(path);
+  res.writeHead(200, {
+    "content-type": MIME[ext] ?? "application/octet-stream",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    ...(ext === ".svg" ? { "content-security-policy": SVG_CSP } : {}),
+  });
   res.end(readFileSync(path));
 }
 
@@ -211,7 +220,12 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
         const round = roundParam(url);
         const drawing = round === undefined ? drawingOf(dir) : snapshotOf(dir, readFeedback(dir), round);
         if (!drawing) throw new HttpError(404, `No round ${round}.`);
-        res.writeHead(200, { "content-type": MIME[".svg"], "cache-control": "no-store" });
+        res.writeHead(200, {
+          "content-type": MIME[".svg"],
+          "cache-control": "no-store",
+          "content-security-policy": SVG_CSP,
+          "x-content-type-options": "nosniff",
+        });
         res.end(sheetSvg(drawing));
         return;
       }

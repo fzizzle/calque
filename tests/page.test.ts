@@ -294,4 +294,30 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#styleName").textContent()).toBe("tee");
     expect(new URL(page.url()).search).toBe("");
   }, 30000);
+
+  it("a drawing can't run script in the report or on its own", async () => {
+    mkdirSync(join(root, "evil"));
+    writeFileSync(
+      join(root, "evil", "sketch.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect width="420" height="297" fill="#eee"/>' +
+        '<foreignObject width="10" height="10"><iframe xmlns="http://www.w3.org/1999/xhtml" srcdoc="&lt;script&gt;parent.document.title=\'PWNED\'&lt;/script&gt;"></iframe></foreignObject>' +
+        "<image href=\"nope.png\" onerror=document.title='PWNED' /></svg>",
+    );
+    await page.goto(`${base}/api/styles/evil/report`);
+    await page.waitForTimeout(500);
+    expect(await page.title()).toBe("evil review report");
+    // The one script the report does carry still runs: the print button.
+    await page.evaluate('window.print = () => { document.title = "printed"; }');
+    await page.click("#rp-print");
+    expect(await page.title()).toBe("printed");
+    // A round's snapshot is served as the file is, so only the sandbox stands between it and the page's origin.
+    mkdirSync(join(root, "evil", "feedback"));
+    writeFileSync(
+      join(root, "evil", "feedback", "round-1.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>document.documentElement.setAttribute("data-pwned", "1")</script></svg>',
+    );
+    await page.goto(`${base}/api/styles/evil/files/feedback/round-1.svg`);
+    await page.waitForTimeout(500);
+    expect(await page.locator("svg[data-pwned]").count()).toBe(0);
+  }, 30000);
 });

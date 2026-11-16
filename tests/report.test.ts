@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runReportCli } from "../src/cli/report";
 import type { FeedbackFile } from "../src/feedback";
-import { buildReport, readLook, renderReport, ReportError, viewMatrices } from "../src/report";
+import { buildReport, readLook, renderReport, REPORT_CSP, ReportError, viewMatrices } from "../src/report";
 
 const SKETCH =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" width="420mm" height="297mm"><rect width="420" height="297" fill="#fff"/>' +
@@ -71,7 +71,10 @@ describe("renderReport", () => {
   it("is one self-contained page: the sheet, an index and an entry per note", () => {
     const html = render();
     expect(html).toMatch(/^<!doctype html>/);
-    expect(html).not.toMatch(/<script|<link|src="http|href="http/);
+    expect(html).not.toMatch(/<link|src="http|href="http|onclick=/);
+    expect(html.match(/<script/g)).toHaveLength(1);
+    expect(html).toContain(`<head>\n<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}"/>`);
+    expect(REPORT_CSP).toMatch(/^default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'sha256-[A-Za-z0-9+/=]+'; base-uri 'none'; form-action 'none'$/);
     expect(html).toContain('<g id="rp-sheet">');
     expect(html).toContain("<h1>polo</h1>");
     expect(html).toContain('id="note-1"');

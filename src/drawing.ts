@@ -126,6 +126,8 @@ export function withoutScripts(svg: string): string {
   return svg
     .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
     .replace(/<script\b[^>]*\/>/gi, "")
+    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject\s*>/gi, "")
+    .replace(/<foreignObject\b[^>]*\/>/gi, "")
     .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, "")
     .replace(/\b(href|xlink:href)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
 }

@@ -203,6 +203,17 @@ describe("review server", () => {
     expect(readFeedback(join(stylesDir, "a")).notes).toEqual([]);
   });
 
+  it("an SVG is sent sandboxed", async () => {
+    await newNote();
+    expect((await fetch(`${base}/api/styles/a/send`, json("POST"))).status).toBe(200);
+    for (const path of ["sketch.svg", "files/feedback/round-1.svg"]) {
+      const r = await fetch(`${base}/api/styles/a/${path}`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-security-policy")).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox");
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+
   it("rejects a foreign Host header (DNS rebinding)", async () => {
     const status = await new Promise<number>((resolve, reject) => {
       const req = request(`${base}/api/styles`, { headers: { host: "evil.example:4800" } }, (res) => {

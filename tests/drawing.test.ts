@@ -80,6 +80,8 @@ describe("any drawing", () => {
   it("drops scripts and handlers from a drawing", () => {
     const svg = withoutScripts('<svg onload="x()"><script>alert(1)</script><a href="javascript:x()"><rect class="a" onclick=\'y()\'/></a></svg>');
     expect(svg).toBe('<svg><a ><rect class="a"/></a></svg>');
+    const fo = withoutScripts('<svg><foreignObject width="1" height="1"><iframe srcdoc="x"></iframe></foreignObject><rect/></svg>');
+    expect(fo).toBe("<svg><rect/></svg>");
     writeFileSync(join(root, "plain", "drawing.svg"), '<svg viewBox="0 0 1 1"><script>alert(1)</script></svg>');
     expect(sheetSvg(findDrawing(join(root, "plain"))!)).not.toContain("script");
   });
