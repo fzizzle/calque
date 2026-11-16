@@ -30,7 +30,7 @@ This serves the review page at http://localhost:4800; open it in a browser (`--p
 
 - Click the drawing to pin a note, or drag to mark an area.
 - Scroll over the drawing to zoom. To move around, use the Pan tool, hold Space and drag, or drag with the middle button.
-- Click a note's bubble and press Delete to remove it. Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) cover pinning and deleting.
+- Click a note's bubble and press Delete to remove it. Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) cover pinning, moving and deleting.
 - **Move** on a draft note lets you click or drag again to place it somewhere else.
 - Paste or drop an image into a note to attach a reference. Remove one with the × on its thumbnail.
 - Enter finishes a note; Shift+Enter starts a new line.
@@ -55,7 +55,7 @@ A note records where it is in the drawing's own units. An SVG drawn by [toile](h
 
 | Command | What it does |
 |---|---|
-| `calque review` | opens the review page |
+| `calque review` | serves the review page |
 | `calque report` | writes a report per design to `out/calque/` |
 | `calque report <design> --round 2 --out file.html` | one design, one round, as it was sent |
 | `calque report --colour green` | the colour: `lilac-green` (default), `lilac`, `green` or `none` |

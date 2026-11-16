@@ -125,7 +125,7 @@ function marks(n: Note, p: Placed, r: number, u: number): string {
   let out = `<rect class="${cls} rp-box" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${settled ? dash(u) : `stroke-width="${num(0.45 * u)}"`}/>`;
   if (p.tip) out += `<circle class="${cls} rp-dot" cx="${num(p.tip.x)}" cy="${num(p.tip.y)}" r="${num(0.9 * u)}" stroke-width="${num(0.35 * u)}"/>`;
   out += `<circle class="${cls} rp-pin" cx="${num(x2)}" cy="${num(y1)}" r="${num(r)}" stroke-width="${num(0.35 * u)}"/>`;
-  out += `<text class="rp-pin-no" x="${num(x2)}" y="${num(y1)}" font-size="${num(r * 0.87)}" dy="0.35em">${noteNo(n)}</text>`;
+  out += `<text class="rp-pin-no rp-${n.status}" x="${num(x2)}" y="${num(y1)}" font-size="${num(r * 0.87)}" dy="0.35em">${noteNo(n)}</text>`;
   return out;
 }
 
@@ -388,6 +388,8 @@ p{margin:0}
 .rp-pin.rp-answered,.rp-dot.rp-answered{fill:var(--pin-answered)}
 .rp-pin.rp-done,.rp-pin.rp-wontfix,.rp-dot.rp-done,.rp-dot.rp-wontfix{fill:var(--pin-done)}
 .rp-pin-no{fill:#fff;font-weight:600;font-family:var(--font);text-anchor:middle}
+.rp-pin.rp-draft{fill:#fff;stroke:var(--pin-open)}
+.rp-pin-no.rp-draft{fill:var(--pin-open)}
 .rp-spot{fill:none;stroke:var(--accent-paper)}
 
 .rp-index{width:100%;margin-top:36px;border-collapse:collapse}
@@ -411,10 +413,10 @@ p{margin:0}
 .rp-note.rp-done,.rp-note.rp-wontfix{--nc:var(--pin-done)}
 .rp-no{color:var(--nc);font-size:var(--t-head);font-weight:600;font-stretch:var(--head-width);letter-spacing:var(--head-track);line-height:1.1;font-variant-numeric:tabular-nums}
 .rp-fig{margin:0}
-/* registration ticks at the four corners: this is a crop of the sheet */
 .rp-defs{position:absolute}
 .rp-when{margin:0 0 4px;color:var(--ink-soft);font-size:var(--t-small)}
 .rp-crop + .rp-when{margin-top:12px}
+/* registration ticks at the four corners: this is a crop of the sheet */
 .rp-crop{--tick:linear-gradient(var(--ink),var(--ink));padding:7px;background:
 var(--tick) left top/9px 1px no-repeat,var(--tick) left top/1px 9px no-repeat,
 var(--tick) right top/9px 1px no-repeat,var(--tick) right top/1px 9px no-repeat,

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -49,7 +49,9 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
 
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), "calque-page-"));
-    cpSync(join(repo, "examples", "tee-crew-001"), join(root, "tee"), { recursive: true });
+    // Only the drawing: notes made in examples/ are the owner's and stay out of the tests.
+    mkdirSync(join(root, "tee"));
+    copyFileSync(join(repo, "examples", "tee-crew-001", "sketch.svg"), join(root, "tee", "sketch.svg"));
     mkdirSync(join(root, "board"));
     writeFileSync(join(root, "board", "board.png"), png(800, 600));
     server = createReviewServer({ designsDir: root, pageDir: join(repo, "src", "page") });
@@ -99,6 +101,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
     await page.click("#send");
     await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    expect(await page.locator("#sentText").textContent()).toBe("Sent round 1. Tell Claude: check feedback");
 
     const dir = join(root, "tee");
     const note = readFeedback(dir).notes[0];
@@ -122,10 +125,13 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#matMessage").textContent()).toContain("Round 1, as sent");
     expect(await page.locator(".note").count()).toBe(1);
     expect(await page.locator(".review-pin").count()).toBe(1);
-    // Nothing is sent from an old round; Now brings the button back.
+    // Nothing is sent from an old round; Now brings the button back, and the line that says what to tell Claude.
     expect(await page.locator("#send").isHidden()).toBe(true);
+    expect(await page.locator("#sentLine").isHidden()).toBe(true);
     await page.click("#rounds >> text=Now");
     await expect.poll(() => page.locator("#send").isVisible()).toBe(true);
+    expect(await page.locator("#sentLine").isVisible()).toBe(true);
+    expect(await page.locator("#sentText").textContent()).toBe("Sent round 1. Tell Claude: check feedback");
   }, 30000);
 
   it("an image over 10 MB is refused on the page", async () => {
@@ -374,8 +380,11 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await page.keyboard.type("collar");
     await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("collar");
     const before = readFeedback(join(root, "tee")).notes[0].target;
+    // With the Pan tool a click would pan, so Move takes up the Pin tool.
+    await page.click("#toolHand");
     await page.click("text=Move");
     expect(await page.locator("#matMessage").textContent()).toBe("Click or drag where note 1 should go. Esc cancels.");
+    expect(await page.locator("#toolPin").getAttribute("aria-pressed")).toBe("true");
     const b = await onFront(0.6, 0.6);
     const c = await onFront(0.8, 0.8);
     await page.mouse.move(b.x, b.y);
@@ -425,6 +434,72 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => readFeedback(join(root, "tee")).notes).toHaveLength(2);
     expect(readFeedback(join(root, "tee")).notes[0].target).toEqual(before);
     expect(await page.locator("#status").textContent()).toBe("");
+  }, 30000);
+
+  /** Pin a draft at a spot on the front view and arm its move. Gives its target. */
+  async function armMove(at: [number, number]): Promise<unknown> {
+    const a = await onFront(at[0], at[1]);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator('.note[data-status="draft"]').count()).toBe(1);
+    await page.keyboard.type("collar");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes.at(-1)?.text).toBe("collar");
+    await page.locator('.note[data-status="draft"] >> text=Move').click();
+    expect(await page.locator("#matMessage").isVisible()).toBe(true);
+    return readFeedback(join(root, "tee")).notes.at(-1)!.target;
+  }
+
+  it("picking another design gives up an armed move", async () => {
+    await open("tee");
+    const before = await armMove([0.3, 0.3]);
+    await page.selectOption("#designPick", "board");
+    await expect.poll(() => page.locator("#designName").textContent()).toBe("board");
+    await page.selectOption("#designPick", "tee");
+    await expect.poll(() => page.locator("#designName").textContent()).toBe("tee");
+    await page.waitForSelector("#sheet svg #front");
+    expect(await page.locator("#matMessage").isHidden()).toBe(true);
+    const b = await onFront(0.6, 0.6);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => readFeedback(join(root, "tee")).notes).toHaveLength(2);
+    expect(readFeedback(join(root, "tee")).notes[0].target).toEqual(before);
+  }, 30000);
+
+  it("looking at a round gives up an armed move", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("hem");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    const before = await armMove([0.5, 0.5]);
+    await page.click("#rounds >> text=Round 1");
+    await expect.poll(() => page.locator("#matMessage").textContent()).toContain("Round 1, as sent");
+    await page.click("#rounds >> text=Now");
+    await expect.poll(() => page.locator("#matMessage").isHidden()).toBe(true);
+    const b = await onFront(0.7, 0.7);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => readFeedback(join(root, "tee")).notes).toHaveLength(3);
+    expect(readFeedback(join(root, "tee")).notes[1].target).toEqual(before);
+  }, 30000);
+
+  it("a round whose drawing is gone leaves the page as it was", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("hem");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    rmSync(join(root, "tee", "feedback", "round-1.svg"));
+    await page.click("#rounds >> text=Round 1");
+    await expect.poll(() => page.locator("#status").textContent()).toBe("No round 1.");
+    expect(await page.locator('#rounds [aria-pressed="true"]').textContent()).toBe("Now");
+    expect(await page.locator("#send").isVisible()).toBe(true);
+    const b = await onFront(0.6, 0.6);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    expect(readFeedback(join(root, "tee")).notes).toHaveLength(2);
+    expect(await page.locator('#rounds [aria-pressed="true"]').textContent()).toBe("Now");
   }, 30000);
 
   it("a note can be pinned inside another note's area", async () => {

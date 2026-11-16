@@ -106,6 +106,13 @@ describe("renderReport", () => {
     expect(html).toContain('class="rp-mark rp-draft rp-pin" cx="330" cy="130"');
   });
 
+  it("draws a draft's badge as the page does: white, with a coloured ring and number", () => {
+    const html = render();
+    expect(html).toMatch(/class="rp-pin-no rp-draft"[^>]*>2</);
+    expect(html).toContain(".rp-pin.rp-draft{fill:#fff;stroke:var(--pin-open)}");
+    expect(html).toContain(".rp-pin-no.rp-draft{fill:var(--pin-open)}");
+  });
+
   it("escapes note text and shows the conversation with its commit", () => {
     const html = render();
     expect(html).toContain("tips too long &lt;see ref&gt;");

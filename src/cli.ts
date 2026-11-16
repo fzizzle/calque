@@ -13,7 +13,7 @@ import { runReview } from "./cli/review";
 
 const USAGE = `Usage: calque [--dir <folder>] <command>
 
-  review [--port <n>]            open the review page
+  review [--port <n>]            serve the review page
   feedback                       list the notes waiting for a reply
   feedback wait [--timeout <s>]  wait until notes are sent, then list them
   feedback reply <design> <id> "<text>" [--commit <sha>]

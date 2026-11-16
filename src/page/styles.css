@@ -575,6 +575,7 @@ textarea {
   position: relative;
 }
 
+/* Flat and outlined like the other controls; the near-solid vellum keeps it legible over a picture. */
 .note-image-remove {
   position: absolute;
   top: 2px;
@@ -584,12 +585,15 @@ textarea {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--key);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-control);
+  background: var(--vellum-strong);
   color: var(--ink);
-  box-shadow: var(--shadow-key);
   cursor: pointer;
+}
+
+.note-image-remove:hover {
+  border-color: var(--ink-soft);
 }
 
 .note-image-remove svg {

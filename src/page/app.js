@@ -1022,10 +1022,13 @@ const isBlank = (n) => !n.text.trim() && n.thread.length === 0 && !n.images.some
 
 const blankDrafts = () => state.feedback.notes.filter((n) => n.status === "draft" && isBlank(n)).length;
 
+/** What the last Send on this design says to tell Claude; empty until then. */
+let sentMessage = "";
+
 function updateSend() {
   const ready = state.feedback.notes.filter((n) => n.status === "draft" && !isBlank(n)).length;
   ui.send.hidden = state.mode !== "now";
-  if (state.mode !== "now") ui.sentLine.hidden = true;
+  ui.sentLine.hidden = state.mode !== "now" || !sentMessage;
   ui.send.disabled = ready === 0;
   ui.send.textContent = ready === 0 ? "Nothing to send" : `Send ${ready} ${ready === 1 ? "note" : "notes"}`;
 }
@@ -1051,8 +1054,9 @@ function selectNote(id, from) {
  */
 
 /**
- * What Undo takes back and Redo does again, newest last: pinning a note and deleting one. Sending
- * can't be taken back, since the notes have gone to the agent; typing has the text box's own undo.
+ * What Undo takes back and Redo does again, newest last: pinning a note, moving one and deleting
+ * one. Sending can't be taken back, since the notes have gone to the agent; typing has the text
+ * box's own undo.
  */
 const steps = { undo: /** @type {Step[]} */ ([]), redo: /** @type {Step[]} */ ([]) };
 
@@ -1129,6 +1133,7 @@ const moveMessage = (id) => `Click or drag where note ${id.slice(1)} should go. 
 /** The next click or drag places this note again. @param {Note} n */
 function startMove(n) {
   state.moving = n.id;
+  setTool("pin"); // with the Pan tool a click would pan
   if (state.hideMarks) setHideMarks(false);
   setMatMessage(moveMessage(n.id));
 }
@@ -1152,7 +1157,7 @@ function cancelMove() {
 async function retarget(id, target) {
   const was = state.feedback.notes.find((x) => x.id === id)?.target;
   /** @type {Note} */
-  const note = await api(`${designPath()}/notes/${id}`, json("PATCH", { target }));
+  const note = await track(api(`${designPath()}/notes/${id}`, json("PATCH", { target })));
   replaceNote(note);
   track(saveAreaShot(note)).catch(() => showStatus("Couldn't save the area screenshot. The note itself is saved.", true));
   renderNotes();
@@ -1239,10 +1244,10 @@ async function sendNotes() {
     /** @type {Round} */
     const round = await api(`${designPath()}/send`, json("POST"));
     state.feedback = await api(`${designPath()}/feedback`);
-    ui.sentText.textContent = `Sent round ${round.n}. ${
+    sentMessage = `Sent round ${round.n}. ${
       blank ? `${blank} blank ${blank === 1 ? "note left as a draft" : "notes left as drafts"}. ` : ""
     }Tell Claude: check feedback`;
-    ui.sentLine.hidden = false;
+    ui.sentText.textContent = sentMessage;
     ui.copyCheck.textContent = "Copy";
     renderAll();
   } finally {
@@ -1271,18 +1276,26 @@ export function renderRounds() {
   );
 }
 
-/** @param {"now"|number} mode */
+/** Counts the modes asked for, so a drawing that arrives after a later ask is left out. */
+let modeAsks = 0;
+
+/**
+ * Show the drawing as it is now, or as a round was sent. The page changes mode only once that
+ * drawing has arrived; if it can't be had, the page stays as it was and the status line says why.
+ * @param {"now"|number} mode
+ */
 async function setMode(mode) {
+  const ask = ++modeAsks;
   if (mode === state.mode) return;
+  const design = state.design;
+  const path = `${designPath()}/drawing.svg${mode === "now" ? "" : `?round=${mode}`}`;
+  const svg = await api(path);
+  if (state.design !== design || ask !== modeAsks) return;
   state.mode = mode;
   cancelMove();
   showSent.clear();
   reopening.clear();
   reopenText.clear();
-  const design = state.design;
-  const path = `${designPath()}/drawing.svg${mode === "now" ? "" : `?round=${mode}`}`;
-  const svg = await api(path);
-  if (state.design !== design || state.mode !== mode) return;
   showDrawing(svg);
   renderAll();
 }
@@ -1679,13 +1692,14 @@ export async function loadDesign() {
   steps.redo.length = 0;
   updateHistoryButtons();
   state.mode = "now";
+  modeAsks++; // a round asked for on the design before is no longer wanted
   state.selected = null;
   state.zoom = 1;
   cancelMove();
   dropRoundSheets();
   reopening.clear();
   reopenText.clear();
-  ui.sentLine.hidden = true;
+  sentMessage = "";
   ui.designName.textContent = state.design;
   document.title = `${state.design} review`;
   // Stamp first: anything that changes after it is picked up by the next poll.
