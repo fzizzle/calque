@@ -146,6 +146,10 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     })()`);
     await expect.poll(() => page.locator("#status").textContent()).toBe("huge.png is over 10 MB. Attach a smaller one.");
     expect(await page.locator(".note-images img").count()).toBe(0);
+    // The message is the page's own, so a save that succeeds afterwards doesn't wipe it.
+    await page.keyboard.type("too big");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("too big");
+    expect(await page.locator("#status").textContent()).toBe("huge.png is over 10 MB. Attach a smaller one.");
   }, 30000);
 
   it("a round's drawing that arrives late doesn't replace the one on screen", async () => {

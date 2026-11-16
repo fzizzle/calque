@@ -97,14 +97,18 @@ export async function api(path, init, opts = {}) {
     r = await fetch(`/api/designs${path}`, init);
   } catch {
     showStatus(UNREACHABLE, true);
+    statusFromServer = true;
     throw new Error(UNREACHABLE);
   }
   if (!r.ok) {
     const body = await r.json().catch(() => ({ error: r.statusText }));
     showStatus(body.error, true);
+    statusFromServer = true;
     throw new Error(body.error);
   }
-  if (ui.status.classList.contains("is-error") && (!opts.keepStatus || ui.status.textContent === UNREACHABLE)) showStatus("");
+  // A call that works clears what a call that failed said. What the page itself said (an image
+  // that is too large, a round that is missing) stays until something else is said.
+  if (statusFromServer && (!opts.keepStatus || ui.status.textContent === UNREACHABLE)) showStatus("");
   if (r.status === 204) return null;
   return (r.headers.get("content-type") ?? "").includes("json") ? r.json() : r.text();
 }
@@ -120,6 +124,8 @@ const designPath = () => `/${encodeURIComponent(state.design)}`;
 
 /** @type {ReturnType<typeof setTimeout>|undefined} */
 let statusTimer;
+/** The status line shows an error from a call to the server, which the next call that works clears. */
+let statusFromServer = false;
 
 /**
  * Say something in the line above the notes. With `action`, a button next to it does that once,
@@ -128,6 +134,7 @@ let statusTimer;
  */
 export function showStatus(msg, isError = false, action) {
   clearTimeout(statusTimer);
+  statusFromServer = false;
   ui.status.replaceChildren(msg);
   ui.status.hidden = !msg;
   ui.status.classList.toggle("is-error", isError);
