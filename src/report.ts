@@ -114,22 +114,18 @@ const hasContent = (n: Note): boolean => !isBlank(n);
 
 
 /**
- * Marks for one note, in sheet units: a dashed box for an area, and a numbered pin. `r` is the
- * pin's radius and `u` is a sheet unit that is 1 on an A3 sheet in mm, so line widths keep their look
- * on a sheet of any size.
+ * Marks for one note, in sheet units, as the page draws them: its area, a dot on the clicked
+ * spot, and a numbered badge on the area's top-right corner. `r` is the badge's radius and `u` is a
+ * sheet unit that is 1 on an A3 sheet in mm, so line widths keep their look on a sheet of any size.
  */
 function marks(n: Note, p: Placed, r: number, u: number): string {
   const cls = `rp-mark rp-${n.status}`;
-  let out = "";
-  let at = p.tip;
-  if (p.rect) {
-    const [x1, y1, x2, y2] = p.rect;
-    out += `<rect class="${cls} rp-box" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${dash(u)}/>`;
-    at = { x: x1, y: y1 };
-  }
-  if (!at) return out;
-  out += `<circle class="${cls} rp-pin" cx="${num(at.x)}" cy="${num(at.y)}" r="${num(r)}" stroke-width="${num(0.35 * u)}"/>`;
-  out += `<text class="rp-pin-no" x="${num(at.x)}" y="${num(at.y)}" font-size="${num(r * 0.87)}" dy="0.35em">${noteNo(n)}</text>`;
+  const [x1, y1, x2, y2] = placedRect(n.target, p);
+  const settled = n.status === "done" || n.status === "wontfix";
+  let out = `<rect class="${cls} rp-box" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${settled ? dash(u) : `stroke-width="${num(0.45 * u)}"`}/>`;
+  if (p.tip) out += `<circle class="${cls} rp-dot" cx="${num(p.tip.x)}" cy="${num(p.tip.y)}" r="${num(0.9 * u)}" stroke-width="${num(0.35 * u)}"/>`;
+  out += `<circle class="${cls} rp-pin" cx="${num(x2)}" cy="${num(y1)}" r="${num(r)}" stroke-width="${num(0.35 * u)}"/>`;
+  out += `<text class="rp-pin-no" x="${num(x2)}" y="${num(y1)}" font-size="${num(r * 0.87)}" dy="0.35em">${noteNo(n)}</text>`;
   return out;
 }
 
@@ -141,9 +137,7 @@ function closeUp(n: Note, p: Placed, u: number): string {
   const h = Math.max(8, (y2 - y1) * 1.3);
   const box = `${num((x1 + x2) / 2 - w / 2)} ${num((y1 + y2) / 2 - h / 2)} ${num(w)} ${num(h)}`;
   const spot = p.tip ? `<circle class="rp-spot" cx="${num(p.tip.x)}" cy="${num(p.tip.y)}" r="${num(h * 0.03)}" stroke-width="${num(0.35 * u)}"/>` : "";
-  const area = p.rect
-    ? `<rect class="rp-mark rp-box rp-${n.status}" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${dash(u)}/>`
-    : "";
+  const area = `<rect class="rp-mark rp-box rp-${n.status}" x="${num(x1)}" y="${num(y1)}" width="${num(x2 - x1)}" height="${num(y2 - y1)}" ${dash(u)}/>`;
   return `<svg class="rp-close" viewBox="${box}" role="img" aria-label="Close-up of note ${noteNo(n)}"><use href="#rp-sheet"/>${area}${spot}</svg>`;
 }
 
@@ -346,9 +340,12 @@ p{margin:0}
 .rp-mark{fill:none;stroke:var(--pin-open)}
 .rp-mark.rp-answered{stroke:var(--pin-answered)}
 .rp-mark.rp-done,.rp-mark.rp-wontfix{stroke:var(--pin-done)}
-.rp-pin{fill:var(--pin-open);stroke:#fff}
-.rp-pin.rp-answered{fill:var(--pin-answered)}
-.rp-pin.rp-done,.rp-pin.rp-wontfix{fill:var(--pin-done)}
+.rp-sheet .rp-box{fill:color-mix(in srgb,var(--pin-open) 13%,transparent)}
+.rp-sheet .rp-box.rp-answered{fill:color-mix(in srgb,var(--pin-answered) 13%,transparent)}
+.rp-sheet .rp-box.rp-done,.rp-sheet .rp-box.rp-wontfix{fill:color-mix(in srgb,var(--pin-done) 6%,transparent)}
+.rp-pin,.rp-dot{fill:var(--pin-open);stroke:#fff}
+.rp-pin.rp-answered,.rp-dot.rp-answered{fill:var(--pin-answered)}
+.rp-pin.rp-done,.rp-pin.rp-wontfix,.rp-dot.rp-done,.rp-dot.rp-wontfix{fill:var(--pin-done)}
 .rp-pin-no{fill:#fff;font-weight:600;font-family:var(--font);text-anchor:middle}
 .rp-spot{fill:none;stroke:var(--accent-paper)}
 

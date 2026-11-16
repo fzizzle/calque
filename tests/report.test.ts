@@ -99,6 +99,11 @@ describe("renderReport", () => {
     expect(html).toContain('cx="120" cy="110"');
     // n2's box (0,0)-(100,50) in the back view → x 310..330, y 130..140
     expect(html).toContain('x="310" y="130" width="20" height="10"');
+    // n1's click area, 28 × 20 round the point, with its badge on the top-right corner
+    expect(html).toContain('x="106" y="100" width="28" height="20"');
+    expect(html).toContain('class="rp-mark rp-answered rp-pin" cx="134" cy="100"');
+    // n2's badge on its box's top-right corner
+    expect(html).toContain('class="rp-mark rp-draft rp-pin" cx="330" cy="130"');
   });
 
   it("escapes note text and shows the conversation with its commit", () => {
