@@ -31,6 +31,7 @@ This opens the review page at http://localhost:4800 (`--port` or `PORT` changes 
 - Click the drawing to pin a note, or drag to mark an area.
 - Scroll over the drawing to zoom. To move around, use the Pan tool, hold Space and drag, or drag with the middle button.
 - Click a note's bubble and press Delete to remove it. Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) cover pinning and deleting.
+- **Move** on a draft note lets you click or drag again to place it somewhere else.
 - Paste or drop an image into a note to attach a reference. Remove one with the × on its thumbnail.
 - Enter finishes a note; Shift+Enter starts a new line.
 - Press **Send** (or Ctrl+Enter) to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them, with the notes that went out in that round.

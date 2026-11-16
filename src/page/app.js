@@ -80,6 +80,7 @@ export const state = {
   /** Clear view: annotations are hidden. */ hideMarks: false,
   /** "now" or a round number. @type {"now"|number} */ mode: "now",
   /** @type {string|null} */ selected: null,
+  /** The draft note whose next click or drag places it again, instead of pinning a new one. @type {string|null} */ moving: null,
   /** The style's sketch or feedback failed to load; the poll retries. */ loadFailed: false,
 };
 
@@ -178,7 +179,7 @@ export function showSketch(svgText) {
   state.clickSize = clickSize(svg.viewBox.baseVal?.width ?? 0);
   state.pinnable = state.mode === "now";
   ui.sheet.classList.toggle("is-locked", !state.pinnable);
-  setMatMessage(state.mode === "now" ? "" : `Round ${state.mode}, as sent. Switch to Now to add notes.`);
+  setMatMessage(state.mode === "now" ? (state.moving ? moveMessage(state.moving) : "") : `Round ${state.mode}, as sent. Switch to Now to add notes.`);
   layout();
 }
 
@@ -743,7 +744,7 @@ function draftArea(n) {
 /** @param {Note} n */
 function actionsEl(n) {
   const box = h("div", "note-actions");
-  if (n.status === "draft" && n.thread.length === 0) box.append(button("Delete", () => deleteNote(n)));
+  if (n.status === "draft" && n.thread.length === 0) box.append(button("Move", () => startMove(n)), button("Delete", () => deleteNote(n)));
   if (n.status === "answered" || n.status === "wontfix") box.append(button("Mark done", () => markDone(n)));
   if (n.status !== "draft" && n.status !== "sent" && !reopening.has(n.id)) {
     box.append(
@@ -1012,12 +1013,59 @@ async function removeNote(n) {
   clearTimeout(saveTimers.get(n.id));
   saveTimers.delete(n.id);
   const gone = findNote(n) ?? n;
+  if (state.moving === n.id) cancelMove();
   await api(`${stylePath()}/notes/${n.id}`, { method: "DELETE" });
   state.feedback = { ...state.feedback, notes: state.feedback.notes.filter((x) => x.id !== n.id) };
   if (state.selected === n.id) state.selected = null;
   renderNotes();
   drawOverlay();
   return gone;
+}
+
+/** @param {string} id */
+const moveMessage = (id) => `Click or drag where note ${id.slice(1)} should go. Esc cancels.`;
+
+/** The next click or drag places this note again. @param {Note} n */
+function startMove(n) {
+  state.moving = n.id;
+  if (state.hideMarks) setHideMarks(false);
+  setMatMessage(moveMessage(n.id));
+}
+
+function cancelMove() {
+  if (!state.moving) return;
+  state.moving = null;
+  setMatMessage("");
+}
+
+/**
+ * Put a draft note somewhere else, keeping its words and images. Gives the target it had before.
+ * @param {string} id @param {Target} target @returns {Promise<Target>}
+ */
+async function retarget(id, target) {
+  const was = state.feedback.notes.find((x) => x.id === id)?.target;
+  /** @type {Note} */
+  const note = await api(`${stylePath()}/notes/${id}`, json("PATCH", { target }));
+  replaceNote(note);
+  track(saveAreaShot(note)).catch(() => showStatus("Couldn't save the area screenshot. The note itself is saved.", true));
+  renderNotes();
+  drawOverlay();
+  return was ?? target;
+}
+
+/** Taking back a move, or doing it again: retarget the note, if it is still a draft. @param {string} id @param {Target} target @returns {Step} */
+const moved = (id, target) => ({
+  run: async () => {
+    const now = state.feedback.notes.find((x) => x.id === id);
+    if (!now || now.status !== "draft" || now.thread.length) return null;
+    return moved(id, await retarget(id, target));
+  },
+});
+
+/** The user places a note again. @param {string} id @param {Target} target */
+async function moveNote(id, target) {
+  cancelMove();
+  remember(moved(id, await retarget(id, target)));
 }
 
 /** The user pins a note. @param {Target} target */
@@ -1109,6 +1157,7 @@ export function renderRounds() {
 async function setMode(mode) {
   if (mode === state.mode) return;
   state.mode = mode;
+  cancelMove();
   reopening.clear();
   reopenText.clear();
   const path = `${stylePath()}/sketch.svg${mode === "now" ? "" : `?round=${mode}`}`;
@@ -1268,7 +1317,7 @@ function dragRect(/** @type {{x:number,y:number}} */ a, /** @type {{x:number,y:n
 ui.sheet.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   const pin = /** @type {Element} */ (e.target).closest?.(".review-pin");
-  if (pin && !state.spaceHeld) {
+  if (pin && !state.spaceHeld && !state.moving) {
     selectNote(/** @type {string} */ (pin.getAttribute("data-id")), "pin");
     return;
   }
@@ -1337,7 +1386,9 @@ ui.sheet.addEventListener("pointerup", (e) => {
   drag = null;
   state.svg?.querySelector(".review-drag")?.remove();
   const target = d.moved ? boxTarget(d, { x: e.clientX, y: e.clientY }) : pointTarget(e.clientX, e.clientY);
-  if (target) createNote(target).catch(() => {});
+  if (!target) return;
+  const placing = state.moving ? moveNote(state.moving, target) : createNote(target);
+  placing.catch(() => {});
 });
 
 ui.sheet.addEventListener("pointercancel", () => {
@@ -1428,8 +1479,9 @@ document.addEventListener("keydown", (e) => {
     if (!state.selected) return;
     deleteSelected();
   } else if (e.key === "Escape") {
-    if (!state.selected) return;
-    selectNote(null, "note");
+    if (state.moving) cancelMove();
+    else if (state.selected) selectNote(null, "note");
+    else return;
   } else if (e.key === "+" || e.key === "=") setZoom(state.zoom * 1.5);
   else if (e.key === "-" || e.key === "_") setZoom(state.zoom / 1.5);
   else if (e.key === "0") setZoom(1);
@@ -1500,6 +1552,7 @@ export async function loadStyle() {
   state.mode = "now";
   state.selected = null;
   state.zoom = 1;
+  cancelMove();
   reopening.clear();
   reopenText.clear();
   ui.sentLine.hidden = true;

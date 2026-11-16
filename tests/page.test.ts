@@ -250,6 +250,48 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await page.locator(".note-hint").count()).toBe(0);
   }, 30000);
 
+  it("Move puts a draft note somewhere else, and Undo puts it back", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("collar");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("collar");
+    const before = readFeedback(join(root, "tee")).notes[0].target;
+    await page.click("text=Move");
+    expect(await page.locator("#matMessage").textContent()).toBe("Click or drag where note 1 should go. Esc cancels.");
+    const b = await onFront(0.6, 0.6);
+    const c = await onFront(0.8, 0.8);
+    await page.mouse.move(b.x, b.y);
+    await page.mouse.down();
+    await page.mouse.move(c.x, c.y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0].target.kind).toBe("box");
+    const after = readFeedback(join(root, "tee"));
+    expect(after.notes).toHaveLength(1);
+    expect(after.notes[0]).toMatchObject({ id: "n1", text: "collar", images: ["feedback/n1-area.png"] });
+    expect(await page.locator("#matMessage").isHidden()).toBe(true);
+    await page.click("#undo");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0].target).toEqual(before);
+  }, 30000);
+
+  it("Escape gives up a move", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("collar");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("collar");
+    const before = readFeedback(join(root, "tee")).notes[0].target;
+    await page.click("text=Move");
+    await page.keyboard.press("Escape");
+    expect(await page.locator("#matMessage").isHidden()).toBe(true);
+    const b = await onFront(0.6, 0.6);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(2);
+    expect(readFeedback(join(root, "tee")).notes[0].target).toEqual(before);
+  }, 30000);
+
   it("a note can be pinned inside another note's area", async () => {
     await open("tee");
     const a = await onFront(0.3, 0.3);
