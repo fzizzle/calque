@@ -117,6 +117,44 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#matMessage").textContent()).toContain("Round 1, as sent");
     expect(await page.locator(".note").count()).toBe(1);
     expect(await page.locator(".review-pin").count()).toBe(1);
+    // Nothing is sent from an old round; Now brings the button back.
+    expect(await page.locator("#send").isHidden()).toBe(true);
+    await page.click("#rounds >> text=Now");
+    await expect.poll(() => page.locator("#send").isVisible()).toBe(true);
+  }, 30000);
+
+  it("an image over 10 MB is refused on the page", async () => {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.evaluate(`(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(11 * 1024 * 1024)], "huge.png", { type: "image/png" }));
+      document.querySelector(".note textarea").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    })()`);
+    await expect.poll(() => page.locator("#status").textContent()).toBe("huge.png is over 10 MB. Attach a smaller one.");
+    expect(await page.locator(".note-images img").count()).toBe(0);
+  }, 30000);
+
+  it("a round's drawing that arrives late doesn't replace the one on screen", async () => {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("hem too long");
+    await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    await page.route("**/sketch.svg?round=1", async (route) => {
+      await new Promise((r) => setTimeout(r, 400));
+      await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect id="late" width="1" height="1"/></svg>' });
+    });
+    await page.click("#rounds >> text=Round 1");
+    await page.click("#rounds >> text=Now");
+    await page.waitForTimeout(800);
+    expect(await page.locator("#sheet #late").count()).toBe(0);
+    expect(await page.locator("#sheet svg #front").count()).toBe(1);
   }, 30000);
 
   it("an attached image can be removed", async () => {

@@ -935,8 +935,6 @@ textarea {
     position: sticky;
     bottom: 0;
     border-radius: 0 0 var(--r-panel) var(--r-panel);
-    background: var(--vellum-strong);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: var(--vellum-solid);
   }
 }

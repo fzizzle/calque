@@ -45,6 +45,8 @@
 
   /* vellum, and what sits in it */
   --vellum: light-dark(rgb(240 242 243 / 0.58), rgb(34 38 42 / 0.87));
+  /* vellum where nothing may show through */
+  --vellum-solid: color-mix(in srgb, var(--mat) 14%, light-dark(#fafbfb, #2e3237));
   --vellum-strong: light-dark(rgb(250 251 251 / 0.86), rgb(46 50 55 / 0.9));
   --well: light-dark(rgb(28 34 40 / 0.055), rgb(0 0 0 / 0.22));
   --key: light-dark(#ffffff, #3a3f45);

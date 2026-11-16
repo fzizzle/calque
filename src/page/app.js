@@ -933,6 +933,8 @@ const blankDrafts = () => state.feedback.notes.filter((n) => n.status === "draft
 
 function updateSend() {
   const ready = state.feedback.notes.filter((n) => n.status === "draft" && !isBlank(n)).length;
+  ui.send.hidden = state.mode !== "now";
+  if (state.mode !== "now") ui.sentLine.hidden = true;
   ui.send.disabled = ready === 0;
   ui.send.textContent = ready === 0 ? "Nothing to send" : `Send ${ready} ${ready === 1 ? "note" : "notes"}`;
 }
@@ -1185,8 +1187,11 @@ async function setMode(mode) {
   cancelMove();
   reopening.clear();
   reopenText.clear();
+  const style = state.style;
   const path = `${stylePath()}/sketch.svg${mode === "now" ? "" : `?round=${mode}`}`;
-  showSketch(await api(path));
+  const svg = await api(path);
+  if (state.style !== style || state.mode !== mode) return;
+  showSketch(svg);
   renderAll();
 }
 
@@ -1198,16 +1203,19 @@ let lastStamp = null;
 
 /** Swap in a new drawing as soon as it arrives. Pins are re-placed on it, and the close-ups redrawn. */
 async function refreshSketch() {
+  const style = state.style;
   const svg = await api(`${stylePath()}/sketch.svg`);
-  if (state.mode !== "now") return;
+  if (state.style !== style || state.mode !== "now") return;
   showSketch(svg);
   renderNotes();
 }
 
 /** Take the file from disk, keeping any text the user is typing or hasn't saved yet. */
 async function refreshFeedback() {
+  const style = state.style;
   /** @type {Feedback} */
   const fresh = await api(`${stylePath()}/feedback`);
+  if (state.style !== style) return;
   const before = new Map(state.feedback.notes.map((n) => [n.id, n]));
   const active = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement.dataset.id : undefined;
   const notes = fresh.notes.map((n) => {
@@ -1304,6 +1312,10 @@ async function attachImages(n, files) {
   for (const f of images) {
     if (!IMAGE_TYPES.includes(f.type)) {
       showStatus("Only PNG, JPEG or WebP images can be attached.", true);
+      continue;
+    }
+    if (f.size > 10 * 1024 * 1024) {
+      showStatus(`${f.name || "That image"} is over 10 MB. Attach a smaller one.`, true);
       continue;
     }
     /** @type {{ path: string }} */
