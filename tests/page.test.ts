@@ -292,6 +292,25 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(readFeedback(join(root, "tee")).notes[0].target).toEqual(before);
   }, 30000);
 
+  it("sending a round gives up an armed move, so the next click pins a new note", async () => {
+    await open("tee");
+    const a = await onFront(0.3, 0.3);
+    await page.mouse.click(a.x, a.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("collar");
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0]?.text).toBe("collar");
+    const before = readFeedback(join(root, "tee")).notes[0].target;
+    await page.click("text=Move");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    expect(await page.locator("#matMessage").isHidden()).toBe(true);
+    const b = await onFront(0.6, 0.6);
+    await page.mouse.click(b.x, b.y);
+    await expect.poll(() => readFeedback(join(root, "tee")).notes).toHaveLength(2);
+    expect(readFeedback(join(root, "tee")).notes[0].target).toEqual(before);
+    expect(await page.locator("#status").textContent()).toBe("");
+  }, 30000);
+
   it("a note can be pinned inside another note's area", async () => {
     await open("tee");
     const a = await onFront(0.3, 0.3);

@@ -859,6 +859,7 @@ function noteKey(n) {
  * elements, so a reply to one note costs one note. A textarea being typed in keeps its caret.
  */
 export function renderNotes() {
+  dropStaleMove();
   const active = /** @type {HTMLElement|null} */ (document.activeElement);
   const kept = active instanceof HTMLTextAreaElement && (active.dataset.id || active.dataset.reopen) ? active : null;
 
@@ -1030,6 +1031,12 @@ function startMove(n) {
   state.moving = n.id;
   if (state.hideMarks) setHideMarks(false);
   setMatMessage(moveMessage(n.id));
+}
+
+/** An armed move only holds while its note is still a never-sent draft. */
+function dropStaleMove() {
+  const n = state.feedback.notes.find((x) => x.id === state.moving);
+  if (state.moving && (!n || n.status !== "draft" || n.thread.length)) cancelMove();
 }
 
 function cancelMove() {
