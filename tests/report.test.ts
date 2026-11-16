@@ -165,6 +165,15 @@ describe("renderReport", () => {
     expect(render()).not.toContain("As sent");
     expect(render({ round: 1, snapshot: () => SKETCH })).not.toContain("As sent");
   });
+
+  it("shows only now when the round's drawing is not a usable SVG", () => {
+    for (const bad of ["<svg>no viewBox</svg>", "not an svg at all"]) {
+      const html = render({ snapshot: () => bad });
+      expect(html).not.toContain("As sent");
+      expect(html).toContain('id="note-1"');
+      expect(html).toContain('aria-label="Close-up of note 1"');
+    }
+  });
 });
 
 describe("readLook", () => {
@@ -204,6 +213,10 @@ describe("buildReport and the report command", () => {
   it("uses the round's snapshot, and refuses a round that doesn't exist", () => {
     expect(buildReport(join(root, "styles", "polo"), "polo", { round: 1, now: NOW })).toContain('fill="#eee"');
     expect(buildReport(join(root, "styles", "polo"), "polo", { now: NOW })).toContain("As sent, round 1");
+    writeFileSync(join(root, "styles", "polo", "feedback", "round-1.svg"), "not an svg at all");
+    const damaged = buildReport(join(root, "styles", "polo"), "polo", { now: NOW });
+    expect(damaged).not.toContain("As sent");
+    expect(damaged).toContain('id="note-1"');
     expect(() => buildReport(join(root, "styles", "polo"), "polo", { round: 2, now: NOW })).toThrow(ReportError);
   });
 

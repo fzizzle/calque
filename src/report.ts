@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DrawingError, sheetSvg } from "./drawing";
+import { sheetSvg } from "./drawing";
 import { isBlank, notesInRound, type FeedbackFile, type Note, type Status } from "./feedback";
 import { locationLabel, multiply, partLabel, placedRect, placeTarget } from "./page/geometry.js";
 import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } from "./store";
@@ -182,12 +182,17 @@ export function renderReport(input: ReportInput): string {
   // once, as an image (a second inline copy would repeat the first one's ids), and the close-ups crop it.
   const sentRound = (n: Note): number | undefined =>
     round === undefined && input.snapshot && n.thread.some((e) => e.by === "claude") ? n.rounds[n.rounds.length - 1] : undefined;
-  const snapshots = new Map<number, { svg: string; viewBox: Rect }>();
+  const snapshots = new Map<number, { svg: string; viewBox: Rect; views: Partial<Record<"front" | "back", Matrix>> }>();
   for (const n of notes) {
     const r = sentRound(n);
     if (r === undefined || snapshots.has(r)) continue;
     const svg = input.snapshot!(r);
-    if (svg) snapshots.set(r, { svg, viewBox: splitSvg(svg).viewBox });
+    if (!svg) continue;
+    try {
+      snapshots.set(r, { svg, viewBox: splitSvg(svg).viewBox, views: viewMatrices(svg) });
+    } catch {
+      // A drawing that can't be read is left out: the note shows only how it is now.
+    }
   }
   const defs = snapshots.size
     ? `<svg class="rp-defs" width="0" height="0" aria-hidden="true"><defs>${[...snapshots]
@@ -199,7 +204,7 @@ export function renderReport(input: ReportInput): string {
     const r = sentRound(n);
     const snap = r === undefined ? undefined : snapshots.get(r);
     if (r === undefined || !snap) return now;
-    const then = closeUp(n, place(n, viewMatrices(snap.svg)), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
+    const then = closeUp(n, place(n, snap.views), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
     return `<p class="rp-when">As sent, round ${r}</p><div class="rp-crop">${then}</div><p class="rp-when">Now</p>${now}`;
   };
   const pinR = viewBox[2] * 0.011;
@@ -319,9 +324,8 @@ export function buildReport(styleDir: string, style: string, opts: { round?: num
     try {
       const d = snapshotOf(styleDir, feedback, r);
       return d ? sheetSvg(d) : null;
-    } catch (e) {
-      if (e instanceof DrawingError) return null;
-      throw e;
+    } catch {
+      return null; // a snapshot that is gone or unreadable only costs the "as sent" close-up
     }
   };
   return renderReport({ style, feedback, sketchSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
