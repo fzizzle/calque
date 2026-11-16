@@ -35,6 +35,7 @@ This serves the review page at http://localhost:4800; open it in a browser (`--p
 - Paste or drop an image into a note to attach a reference. Remove one with the × on its thumbnail.
 - Enter finishes a note; Shift+Enter starts a new line.
 - Press **Send** (or Ctrl+Enter) to hand the notes over as a round. **Round 1**, **Round 2** and so on show the drawing as it was when you sent them, with the notes that went out in that round.
+- When a reply arrives, **As sent** and **Now** under the note's close-up switch between the drawing as you sent it and as it is.
 - **Open report** shows the report for what is on screen, in the page's colours. Print it from the browser to get a PDF.
 - Click **calque** at the top left (or press Ctrl+,) for settings: light, dark or match the system, the colour, and the text size. They are kept in the browser.
 

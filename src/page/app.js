@@ -205,10 +205,60 @@ function buildThumbSource(drawing) {
   holder.replaceChildren(defs);
 }
 
+/** @type {Set<string>} ids of the notes whose close-up shows the drawing as it was sent */
+const showSent = new Set();
+/** @type {Map<number, Promise<{ url: string, viewBox: [number, number, number, number] } | null>>} */
+const roundSheets = new Map();
+
+/** Forget the round snapshots shown as images, and free what holds them. */
+function dropRoundSheets() {
+  for (const p of roundSheets.values()) p.then((r) => r && URL.revokeObjectURL(r.url));
+  roundSheets.clear();
+  showSent.clear();
+}
+
+/**
+ * A round's drawing as an image, for the close-ups. An SVG shown as an image runs nothing and keeps
+ * its ids to itself, so it can't collide with the drawing on the sheet. Null when it can't be had.
+ * @param {number} round
+ */
+function roundSheet(round) {
+  const cached = roundSheets.get(round);
+  if (cached) return cached;
+  const style = state.style;
+  const made = (async () => {
+    try {
+      const text = await api(`${stylePath()}/sketch.svg?round=${round}`);
+      const root = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+      const box = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+      if (root.localName !== "svg" || box.length !== 4 || box.some((v) => !Number.isFinite(v))) return null;
+      const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+      if (style !== state.style) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      return { url, viewBox: /** @type {[number, number, number, number]} */ (box) };
+    } catch {
+      return null;
+    }
+  })();
+  roundSheets.set(round, made);
+  made.then((r) => {
+    if (!r && roundSheets.get(round) === made) roundSheets.delete(round);
+  });
+  return made;
+}
+
+/** A note can be compared once the agent has answered it, while the drawing shown is the current one. @param {Note} n */
+function comparable(n) {
+  return state.mode === "now" && n.rounds.length > 0 && n.thread.some((e) => e.by === "claude");
+}
+
 /** @param {Note} n */
 function thumbEl(n) {
+  const sent = showSent.has(n.id) && comparable(n);
   // Where the note is on the sheet shown now; where it was made if that can't be worked out.
-  const placed = placeNote(n);
+  const placed = sent ? null : placeNote(n);
   const t = n.target;
   const [x1, y1, x2, y2] = placed ? placedRect(t, placed) : noteRect(t);
   const w = Math.max(8, (x2 - x1) * 1.2);
@@ -218,7 +268,18 @@ function thumbEl(n) {
   const svg = svgEl("svg", { class: "note-thumb", viewBox: `${x} ${y} ${w} ${hgt}`, role: "img" });
   svg.style.aspectRatio = String(w / hgt);
   svg.setAttribute("aria-label", `Close-up of note ${n.id.slice(1)}`);
-  svg.append(svgEl("use", { href: `#${THUMB_SRC}` }));
+  if (sent) {
+    const round = n.rounds[n.rounds.length - 1];
+    roundSheet(round).then((sheet) => {
+      if (sheet) {
+        const [vx, vy, vw, vh] = sheet.viewBox;
+        svg.insertBefore(svgEl("image", { href: sheet.url, x: vx, y: vy, width: vw, height: vh }), svg.firstChild);
+      } else if (showSent.delete(n.id)) {
+        showStatus(`Round ${round}'s drawing is missing, so there is nothing to compare.`, true);
+        renderNotes();
+      }
+    });
+  } else svg.append(svgEl("use", { href: `#${THUMB_SRC}` }));
   svg.append(svgEl("rect", { class: "thumb-area", x: x1, y: y1, width: x2 - x1, height: y2 - y1 }));
   const tip = placed?.tip ?? (t.kind === "point" ? { x: t.sheetAt[0], y: t.sheetAt[1] } : null);
   if (tip) svg.append(svgEl("circle", { class: "thumb-spot", cx: tip.x, cy: tip.y, r: hgt * 0.025 }));
@@ -803,6 +864,27 @@ function reopenBox(n) {
   return wrap;
 }
 
+/** As sent / Now, under the close-up of a note the agent has answered. @param {Note} n */
+function compareEl(n) {
+  const wrap = h("div", "well compare");
+  wrap.setAttribute("role", "group");
+  wrap.setAttribute("aria-label", `Drawing version for note ${n.id.slice(1)}`);
+  const sent = showSent.has(n.id);
+  /** @param {string} label @param {boolean} chosen @param {boolean} value */
+  const key = (label, chosen, value) => {
+    const b = button(label, () => {
+      if (value) showSent.add(n.id);
+      else showSent.delete(n.id);
+      renderNotes();
+    });
+    b.className = "";
+    b.setAttribute("aria-pressed", String(chosen));
+    return b;
+  };
+  wrap.append(key("As sent", sent, true), key("Now", !sent, false));
+  return wrap;
+}
+
 /** @param {Note} n */
 function noteEl(n) {
   const el = h("article", "note");
@@ -816,6 +898,7 @@ function noteEl(n) {
   const where = h("p", "note-where", `${partLabel(n.target)} `);
   where.append(h("span", "word", WORD[n.status]));
   body.append(where, h("p", "note-loc", locationLabel(n.target)), thumbEl(n));
+  if (comparable(n)) body.append(compareEl(n));
   if (n.status === "draft" && n.thread.length === 0) {
     body.append(draftArea(n), h("p", "note-hint", "Enter finishes the note, Shift+Enter starts a new line. Ctrl+Enter sends."));
   }
@@ -857,7 +940,7 @@ function arrange(parent, from, wanted) {
 function noteKey(n) {
   // The text of a draft lives in its textarea, so typing doesn't count as a change.
   const typed = n.status === "draft" && n.thread.length === 0;
-  return JSON.stringify([typed ? { ...n, text: "" } : n, reopening.has(n.id), state.mode, state.style, sheetGen]);
+  return JSON.stringify([typed ? { ...n, text: "" } : n, reopening.has(n.id), showSent.has(n.id), state.mode, state.style, sheetGen]);
 }
 
 /**
@@ -1185,6 +1268,7 @@ async function setMode(mode) {
   if (mode === state.mode) return;
   state.mode = mode;
   cancelMove();
+  showSent.clear();
   reopening.clear();
   reopenText.clear();
   const style = state.style;
@@ -1590,6 +1674,7 @@ export async function loadStyle() {
   state.selected = null;
   state.zoom = 1;
   cancelMove();
+  dropRoundSheets();
   reopening.clear();
   reopenText.clear();
   ui.sentLine.hidden = true;

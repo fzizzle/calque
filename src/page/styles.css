@@ -315,7 +315,13 @@ textarea {
   display: none;
 }
 
-.well.rounds > button {
+.compare {
+  width: fit-content;
+  margin: 0 0 6px;
+}
+
+.well.rounds > button,
+.well.compare > button {
   height: 26px;
   font-size: var(--t-small);
 }

@@ -242,6 +242,39 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await draft.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true);
   }, 30000);
 
+  async function sendAndReply(): Promise<void> {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("hem too long");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    expect(await page.locator(".compare").count()).toBe(0);
+    updateFeedback(join(root, "tee"), (f) => reply(f, "n1", { text: "Shortened." }, new Date().toISOString()));
+    await expect.poll(() => page.locator(".compare").count()).toBe(1);
+  }
+
+  it("a replied note can be compared with the drawing as it was sent", async () => {
+    await sendAndReply();
+    expect(await page.locator('.compare [aria-pressed="true"]').textContent()).toBe("Now");
+    await page.click(".compare >> text=As sent");
+    await expect.poll(() => page.locator(".note-thumb image").count()).toBe(1);
+    expect(await page.locator(".note-thumb image").getAttribute("href")).toMatch(/^blob:/);
+    expect(await page.locator(".note-thumb use").count()).toBe(0);
+    await page.click(".compare >> text=Now");
+    await expect.poll(() => page.locator(".note-thumb use").count()).toBe(1);
+    expect(await page.locator(".note-thumb image").count()).toBe(0);
+  }, 30000);
+
+  it("comparing says so when the round's drawing is gone", async () => {
+    await sendAndReply();
+    rmSync(join(root, "tee", "feedback", "round-1.svg"));
+    await page.click(".compare >> text=As sent");
+    await expect.poll(() => page.locator("#status").textContent()).toBe("Round 1's drawing is missing, so there is nothing to compare.");
+    await expect.poll(() => page.locator('.compare [aria-pressed="true"]').textContent()).toBe("Now");
+  }, 30000);
+
   it("a plain image can be pinned anywhere", async () => {
     await open("board");
     const box = (await page.locator("#sheet svg").boundingBox())!;
