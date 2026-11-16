@@ -13,5 +13,5 @@
     "types": ["node"]
   },
   "include": ["src", "tests"],
-  "exclude": ["src/page/app.js", "src/page/settings.js"]
+  "exclude": ["src/page/app.js", "src/page/settings.js", "src/page/boot.js"]
 }

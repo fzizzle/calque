@@ -82,6 +82,9 @@ describe("any drawing", () => {
     expect(svg).toBe('<svg><a ><rect class="a"/></a></svg>');
     const fo = withoutScripts('<svg><foreignObject width="1" height="1"><iframe srcdoc="x"></iframe></foreignObject><rect/></svg>');
     expect(fo).toBe("<svg><rect/></svg>");
+    // A meta refresh breaks out of <svg> once the report pastes the drawing into HTML.
+    const meta = withoutScripts('<svg><META http-equiv="refresh" content="0;url=/x"/><me<meta>ta http-equiv="refresh"><rect/></svg>');
+    expect(meta).toBe("<svg><rect/></svg>");
     writeFileSync(join(root, "plain", "drawing.svg"), '<svg viewBox="0 0 1 1"><script>alert(1)</script></svg>');
     expect(sheetSvg(findDrawing(join(root, "plain"))!)).not.toContain("script");
   });

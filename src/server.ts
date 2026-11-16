@@ -38,7 +38,7 @@ import {
 
 /** Local review page: serves the page files and a JSON API over each design's feedback.json. */
 
-const PAGE_FILES = new Set(["index.html", "app.js", "geometry.js", "settings.js", "styles.css", "theme.css"]);
+const PAGE_FILES = new Set(["index.html", "boot.js", "app.js", "geometry.js", "settings.js", "styles.css", "theme.css"]);
 const FONT_FILES = new Set(["archivo-latin.woff2", "archivo-latin-ext.woff2"]);
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -47,6 +47,7 @@ const MIME: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".woff2": "font/woff2",
 };
@@ -121,18 +122,39 @@ function send(res: ServerResponse, status: number, body?: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-/** An SVG opened on its own is a document with this origin's powers; this leaves it a picture. */
-const SVG_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox";
+/**
+ * A design folder may come from someone else. Anything served from it, opened on its own, would be
+ * a document with this origin's powers; this policy leaves it a picture that can run nothing.
+ */
+const SANDBOX_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox";
 
-function sendFile(res: ServerResponse, path: string): void {
-  const ext = extname(path);
+/** The review page loads only its own files and runs no inline script, so a drawing put into it can run nothing. */
+const PAGE_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+
+/** The only files calque writes into a design's `feedback/` folder: images and drawing snapshots. */
+const FEEDBACK_FILES = new Set([".png", ".jpg", ".jpeg", ".webp", ".svg"]);
+
+/** One of the page's own files. */
+function sendPageFile(res: ServerResponse, path: string): void {
   res.writeHead(200, {
-    "content-type": MIME[ext] ?? "application/octet-stream",
+    "content-type": MIME[extname(path)] ?? "application/octet-stream",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
-    ...(ext === ".svg" ? { "content-security-policy": SVG_CSP } : {}),
+    ...(path.endsWith(".html") ? { "content-security-policy": PAGE_CSP } : {}),
   });
   res.end(readFileSync(path));
+}
+
+/** Something from a design folder, sandboxed. @param type its content type */
+function sendSandboxed(res: ServerResponse, type: string, body: string | Buffer): void {
+  res.writeHead(200, {
+    "content-type": type,
+    "cache-control": "no-store",
+    "content-security-policy": SANDBOX_CSP,
+    "x-content-type-options": "nosniff",
+  });
+  res.end(body);
 }
 
 /** A round number from `?round=`, or undefined when there is none. */
@@ -200,11 +222,11 @@ export function createReviewServer(opts: { designsDir: string; pageDir: string; 
     if (method === "GET" && (seg.length === 0 || (seg.length === 2 && seg[0] === "page"))) {
       const name = seg.length === 0 ? "index.html" : seg[1];
       if (!PAGE_FILES.has(name)) throw new HttpError(404, "Not found.");
-      return sendFile(res, join(opts.pageDir, name));
+      return sendPageFile(res, join(opts.pageDir, name));
     }
     if (method === "GET" && seg.length === 3 && seg[0] === "page" && seg[1] === "fonts") {
       if (!FONT_FILES.has(seg[2])) throw new HttpError(404, "Not found.");
-      return sendFile(res, join(opts.pageDir, "fonts", seg[2]));
+      return sendPageFile(res, join(opts.pageDir, "fonts", seg[2]));
     }
 
     if (seg[0] !== "api" || seg[1] !== "designs") throw new HttpError(404, "Not found.");
@@ -222,14 +244,7 @@ export function createReviewServer(opts: { designsDir: string; pageDir: string; 
         const round = roundParam(url);
         const drawing = round === undefined ? drawingOf(dir) : snapshotOf(dir, readFeedback(dir), round);
         if (!drawing) throw new HttpError(404, `No round ${round}.`);
-        res.writeHead(200, {
-          "content-type": MIME[".svg"],
-          "cache-control": "no-store",
-          "content-security-policy": SVG_CSP,
-          "x-content-type-options": "nosniff",
-        });
-        res.end(sheetSvg(drawing));
-        return;
+        return sendSandboxed(res, MIME[".svg"], sheetSvg(drawing));
       }
       case "GET events":
         return streamChanges(req, res, dir);
@@ -326,7 +341,8 @@ export function createReviewServer(opts: { designsDir: string; pageDir: string; 
     }
     if (method === "GET" && rest[0] === "files" && rest.length === 3) {
       const path = feedbackFilePath(dir, `${rest[1]}/${rest[2]}`);
-      if (path) return sendFile(res, path);
+      const ext = path ? extname(path).toLowerCase() : "";
+      if (path && FEEDBACK_FILES.has(ext)) return sendSandboxed(res, MIME[ext], readFileSync(path));
     }
     throw new HttpError(404, "Not found.");
   }

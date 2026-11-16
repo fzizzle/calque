@@ -26,6 +26,7 @@ import { initSettings, settingsQuery } from "./settings.js";
 /** @typedef {{ version: 2, rounds: Round[], notes: Note[] }} Feedback */
 
 const SVGNS = "http://www.w3.org/2000/svg";
+const XLINKNS = "http://www.w3.org/1999/xlink";
 const ZOOM_MAX = 8;
 const DRAG_PX = 4;
 const PIN_R = 8; // px on screen
@@ -158,9 +159,16 @@ let sheetGen = 0;
 export function showDrawing(svgText) {
   const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
   const svg = /** @type {SVGSVGElement} */ (/** @type {unknown} */ (document.importNode(doc.documentElement, true)));
-  // A drawing may come from someone else: nothing in it gets to run.
+  // A drawing may come from someone else: nothing in it gets to run or to lead anywhere. A link
+  // loses its target (even a harmless one would take the page away), and anything that isn't SVG,
+  // such as an XHTML iframe riding in the file, goes.
   svg.querySelectorAll("script, foreignObject").forEach((el) => el.remove());
+  for (const el of svg.querySelectorAll("*")) if (el.namespaceURI !== SVGNS) el.remove();
   for (const el of [svg, ...svg.querySelectorAll("*")]) {
+    if (el.localName === "a") {
+      el.removeAttribute("href");
+      el.removeAttributeNS(XLINKNS, "href");
+    }
     for (const a of [...el.attributes]) if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
   }
   svg.removeAttribute("width");

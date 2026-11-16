@@ -26,6 +26,7 @@ beforeEach(async () => {
   mkdirSync(pageDir);
   writeFileSync(join(pageDir, "index.html"), "<!doctype html><title>review</title>");
   writeFileSync(join(pageDir, "app.js"), "export {};");
+  writeFileSync(join(pageDir, "boot.js"), "// boot");
   writeFileSync(join(root, "package.json"), "{}");
   server = createReviewServer({ designsDir, pageDir, now: () => NOW });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -61,6 +62,16 @@ describe("review server", () => {
     const font = await fetch(`${base}/page/fonts/archivo-latin.woff2`);
     expect(font.headers.get("content-type")).toBe("font/woff2");
     expect((await fetch(`${base}/page/fonts/other.woff2`)).status).toBe(404);
+  });
+
+  it("the page runs only its own scripts", async () => {
+    const r = await fetch(`${base}/`);
+    expect(r.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+    );
+    const boot = await fetch(`${base}/page/boot.js`);
+    expect(boot.status).toBe(200);
+    expect(boot.headers.get("content-type")).toContain("javascript");
   });
 
   it("lists designs and serves the drawing", async () => {
@@ -232,6 +243,28 @@ describe("review server", () => {
       expect(r.status).toBe(200);
       expect(r.headers.get("content-security-policy")).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox");
       expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+
+  it("serves only images and SVGs from a design's feedback folder, all sandboxed", async () => {
+    const files = join(designsDir, "a", "feedback");
+    mkdirSync(files, { recursive: true });
+    writeFileSync(join(files, "x.html"), "<script>fetch('/api/designs')</script>");
+    writeFileSync(join(files, "x.js"), "alert(1)");
+    writeFileSync(join(files, "pic.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(files, "pic.jpeg"), new Uint8Array([0xff, 0xd8]));
+    writeFileSync(join(files, "pic.svg"), "<svg/>");
+    for (const name of ["x.html", "x.js"]) expect((await fetch(`${base}/api/designs/a/files/feedback/${name}`)).status, name).toBe(404);
+    for (const [name, type] of [
+      ["pic.png", "image/png"],
+      ["pic.jpeg", "image/jpeg"],
+      ["pic.svg", "image/svg+xml"],
+    ]) {
+      const r = await fetch(`${base}/api/designs/a/files/feedback/${name}`);
+      expect(r.status, name).toBe(200);
+      expect(r.headers.get("content-type"), name).toBe(type);
+      expect(r.headers.get("content-security-policy"), name).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; sandbox");
+      expect(r.headers.get("x-content-type-options"), name).toBe("nosniff");
     }
   });
 

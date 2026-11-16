@@ -58,6 +58,11 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
     errors.length = 0;
     page.on("pageerror", (e) => errors.push(e.message));
+    // The review page must work under its own policy. On the report and on a raw SVG a refusal is the
+    // expected end of the hostile drawings below, so only the review page counts.
+    page.on("console", (m) => {
+      if (/Content Security Policy/i.test(m.text()) && new URL(page.url()).pathname === "/") errors.push(m.text());
+    });
   });
 
   afterEach(async () => {
@@ -567,5 +572,51 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await page.goto(`${base}/api/designs/evil/files/feedback/round-1.svg`);
     await page.waitForTimeout(500);
     expect(await page.locator("svg[data-pwned]").count()).toBe(0);
+  }, 30000);
+
+  it("a link in a drawing goes nowhere", async () => {
+    mkdirSync(join(root, "link"));
+    writeFileSync(
+      join(root, "link", "sketch.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 420 297">' +
+        '<a href="java&#9;script:document.title=\'PWNED\'"><rect width="420" height="297" fill="#eee"/></a>' +
+        '<a xlink:href="/elsewhere"><rect x="10" y="10" width="5" height="5"/></a>' +
+        '<iframe xmlns="http://www.w3.org/1999/xhtml" src="/elsewhere"></iframe></svg>',
+    );
+    await open("link");
+    expect(await page.locator("#sheet a").count()).toBe(2);
+    expect(await page.locator("#sheet a[href]").count()).toBe(0);
+    expect(await page.locator("#sheet a").evaluateAll((els) => els.filter((a) => a.hasAttributeNS("http://www.w3.org/1999/xlink", "href")).length)).toBe(0);
+    expect(await page.locator("#sheet iframe").count()).toBe(0);
+    const box = (await page.locator("#sheet svg").boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("logo");
+    await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
+    await page.click("#send");
+    await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
+    await page.click("#rounds >> text=Round 1");
+    await expect.poll(() => page.locator("#matMessage").textContent()).toContain("Round 1, as sent");
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).pathname).toBe("/");
+    expect(await page.title()).toBe("link review");
+  }, 30000);
+
+  it("a drawing can't send the report to another page", async () => {
+    mkdirSync(join(root, "away", "feedback"), { recursive: true });
+    writeFileSync(
+      join(root, "away", "sketch.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297"><rect width="420" height="297" fill="#eee"/>' +
+        '<meta http-equiv="refresh" content="0;url=/api/designs/away/files/feedback/x.html"/></svg>',
+    );
+    writeFileSync(join(root, "away", "feedback", "x.html"), "<script>document.title = 'PWNED'</script>");
+    const report = `${base}/api/designs/away/report`;
+    await page.goto(report);
+    await page.waitForTimeout(800);
+    expect(page.url()).toBe(report);
+    expect(await page.title()).toBe("away review report");
   }, 30000);
 });
