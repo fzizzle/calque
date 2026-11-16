@@ -120,6 +120,12 @@ export function snapshotOf(styleDir: string, f: FeedbackFile, round: number): Dr
   return path ? drawingAt(path, basename(path)) : null;
 }
 
+/** Remove `feedback/<name>` when `feedbackFilePath` resolves it; do nothing otherwise. */
+export function removeFeedbackFile(styleDir: string, rel: string): void {
+  const path = feedbackFilePath(styleDir, rel);
+  if (path) rmSync(path, { force: true });
+}
+
 /** Remove a deleted note's images and area screenshot, so nothing is left behind in `feedback/`. */
 export function removeNoteFiles(styleDir: string, noteId: string): void {
   const dir = join(styleDir, FILES);

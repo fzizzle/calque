@@ -171,6 +171,27 @@ describe("review server", () => {
     expect(jpg.status).toBe(415);
   });
 
+  it("removes one image from a draft and its file with it", async () => {
+    const id = await newNote();
+    const png = { method: "POST", headers: { "content-type": "image/png" }, body: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) };
+    await fetch(`${base}/api/styles/a/notes/${id}/images`, png);
+    await fetch(`${base}/api/styles/a/notes/${id}/images`, png);
+    await fetch(`${base}/api/styles/a/notes/${id}/area`, png);
+    const file = (name: string) => join(stylesDir, "a", "feedback", name);
+    const del = (name: string) => fetch(`${base}/api/styles/a/notes/${id}/images/${name}`, { method: "DELETE" });
+
+    expect((await del("n1-1.png")).status).toBe(204);
+    expect(readFeedback(join(stylesDir, "a")).notes[0].images).toEqual(["feedback/n1-area.png", "feedback/n1-2.png"]);
+    expect(existsSync(file("n1-1.png"))).toBe(false);
+    expect(existsSync(file("n1-2.png"))).toBe(true);
+
+    expect((await del("n1-area.png")).status).toBe(404);
+    expect((await del("nope.png")).status).toBe(404);
+    expect((await fetch(`${base}/api/styles/a/send`, { method: "POST" })).status).toBe(200);
+    expect((await del("n1-2.png")).status).toBe(409);
+    expect(existsSync(file("n1-2.png"))).toBe(true);
+  });
+
   it("image upload over 10 MB is 413, and a wrong content type is 415", async () => {
     const id = await newNote();
     const big = await fetch(`${base}/api/styles/a/notes/${id}/images`, {

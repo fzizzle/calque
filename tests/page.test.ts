@@ -119,6 +119,21 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     expect(await page.locator(".review-pin").count()).toBe(1);
   }, 30000);
 
+  it("an attached image can be removed", async () => {
+    await open("tee");
+    const at = await onFront(0.5, 0.5);
+    await page.mouse.click(at.x, at.y);
+    await expect.poll(() => page.locator(".note").count()).toBe(1);
+    await page.keyboard.type("see this");
+    await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
+    const r = await fetch(`${base}/api/styles/tee/notes/n1/images`, { method: "POST", headers: { "content-type": "image/png" }, body: png(40, 40) });
+    expect(r.status).toBe(201);
+    await expect.poll(() => page.locator(".note-images img").count()).toBe(1);
+    await page.click(".note-image-remove");
+    await expect.poll(() => page.locator(".note-images img").count()).toBe(0);
+    await expect.poll(() => readFeedback(join(root, "tee")).notes[0].images).toEqual(["feedback/n1-area.png"]);
+  }, 30000);
+
   it("a blank note stays behind when the rest are sent", async () => {
     await open("tee");
     const a = await onFront(0.3, 0.3);

@@ -640,8 +640,10 @@ function button(label, onClick) {
 /** @param {Note} n */
 function imagesEl(n) {
   const box = h("div", "note-images");
-  for (const p of n.images) {
-    if (/-area\.png$/.test(p)) continue; // the close-up above shows it
+  const removable = n.status === "draft" && n.thread.length === 0;
+  const shown = n.images.filter((p) => !/-area\.png$/.test(p)); // the close-up above shows the area screenshot
+  shown.forEach((p, i) => {
+    const wrap = h("span", "note-image");
     const a = /** @type {HTMLAnchorElement} */ (h("a"));
     a.href = `/api/styles${stylePath()}/files/${p}`;
     a.target = "_blank";
@@ -650,9 +652,29 @@ function imagesEl(n) {
     img.src = a.href;
     img.alt = `Image attached to note ${n.id.slice(1)}`;
     a.append(img);
-    box.append(a);
-  }
+    wrap.append(a);
+    if (removable) {
+      const x = /** @type {HTMLButtonElement} */ (h("button", "note-image-remove"));
+      x.type = "button";
+      x.title = "Remove image";
+      x.setAttribute("aria-label", `Remove image ${i + 1} from note ${n.id.slice(1)}`);
+      const icon = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+      icon.append(svgEl("path", { d: "M6 6l12 12M18 6 6 18" }));
+      x.append(icon);
+      x.addEventListener("click", () => track(removeImage(n, p)).catch(() => {}));
+      wrap.append(x);
+    }
+    box.append(wrap);
+  });
   return box;
+}
+
+/** Take one image off a draft: the server deletes the file, then the panel forgets it. @param {Note} n @param {string} path */
+async function removeImage(n, path) {
+  await api(`${stylePath()}/notes/${n.id}/images/${encodeURIComponent(path.replace(/^feedback\//, ""))}`, { method: "DELETE" });
+  const local = state.feedback.notes.find((x) => x.id === n.id);
+  if (local) replaceNote({ ...local, images: local.images.filter((p) => p !== path) });
+  renderNotes();
 }
 
 /** @param {Note} n */

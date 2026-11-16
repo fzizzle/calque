@@ -21,8 +21,10 @@ import {
   drawingOf,
   feedbackFilePath,
   IMAGE_TYPES,
+  isAreaShot,
   listStyles,
   readFeedback,
+  removeFeedbackFile,
   removeNoteFiles,
   resolveStyle,
   saveAreaShot,
@@ -300,6 +302,18 @@ export function createReviewServer(opts: { stylesDir: string; pageDir: string; n
         });
         return send(res, 200, round);
       }
+    }
+    if (method === "DELETE" && rest.length === 4 && rest[0] === "notes" && rest[2] === "images") {
+      const name = rest[3];
+      const path = `feedback/${name}`;
+      updateFeedback(dir, (f) => {
+        const note = noteOf(f, id);
+        if (note.status !== "draft") throw new FeedbackError("wrong-status", `Can't remove images from note ${id}: it is ${note.status}.`);
+        if (!note.images.includes(path) || isAreaShot(path)) throw new FeedbackError("not-found", `No image ${name} on note ${id}.`);
+        return editDraft(f, id, { images: note.images.filter((p) => p !== path) });
+      });
+      removeFeedbackFile(dir, path);
+      return send(res, 204);
     }
     if (method === "GET" && rest.length === 1 && rest[0] === "report") {
       const round = roundParam(url);
