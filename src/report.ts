@@ -249,7 +249,7 @@ export function renderReport(input: ReportInput): string {
       const thread = n.thread
         .map(
           (e) =>
-            `<li class="rp-from-${e.by === "claude" ? "claude" : "you"}"><p class="rp-by"><span>${e.by === "claude" ? "Claude" : "You"}, ${day(e.at)}</span>` +
+            `<li class="rp-from-${e.by === "claude" ? "agent" : "you"}"><p class="rp-by"><span>${e.by === "claude" ? "Agent" : "You"}, ${day(e.at)}</span>` +
             `${e.commit ? `<span class="rp-commit">commit ${esc(e.commit.slice(0, 7))}</span>` : ""}</p><p>${esc(e.text)}</p></li>`,
         )
         .join("");
@@ -431,7 +431,7 @@ var(--tick) right bottom/9px 1px no-repeat,var(--tick) right bottom/1px 9px no-r
 .rp-ref{display:block;max-width:260px;max-height:220px;box-shadow:var(--shadow-paper)}
 .rp-thread{max-width:60ch;margin:20px 0 0;padding:0;list-style:none}
 .rp-thread li{margin-top:8px;padding:12px 14px 13px;border-left:2px solid var(--rule-strong);background:#f6f7f7}
-.rp-thread li.rp-from-claude{border-left-color:var(--accent-paper);background:color-mix(in srgb,var(--accent-paper) 6%,#f6f7f7)}
+.rp-thread li.rp-from-agent{border-left-color:var(--accent-paper);background:color-mix(in srgb,var(--accent-paper) 6%,#f6f7f7)}
 .rp-by{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:3px;color:var(--ink-soft);font-size:var(--t-small)}
 .rp-commit{color:var(--accent-paper);font-variant-numeric:tabular-nums}
 .rp-thread p:last-child{font-size:var(--t-read);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}

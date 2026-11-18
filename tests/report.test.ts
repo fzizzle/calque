@@ -85,6 +85,8 @@ describe("renderReport", () => {
     expect(html).toContain("<span>Notes</span><b>2</b>");
     expect(html).toContain("<span>Not sent</span><b>1</b>");
     expect(html).toContain("<span>Answered</span><b>1</b>");
+    expect(html).toContain("Agent, 2026-11-13");
+    expect(html).not.toContain("Claude");
   });
 
   it("leaves out blank notes and says how many", () => {

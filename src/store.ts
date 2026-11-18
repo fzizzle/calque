@@ -8,7 +8,7 @@ import { emptyFeedback, FeedbackError, parseFeedback, type FeedbackFile } from "
 const FEEDBACK = "feedback.json";
 const FILES = "feedback";
 
-/** feedback.json exists but isn't valid. It is never overwritten; the user or Claude must fix it. */
+/** feedback.json exists but isn't valid. It is never overwritten; the user or the agent must fix it. */
 export class CorruptFeedbackError extends Error {
   constructor(path: string, detail: string) {
     super(`${path} is not valid feedback: ${detail}`);

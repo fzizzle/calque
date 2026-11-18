@@ -86,7 +86,7 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
 
 /**
  * Only this page may talk to the server. A foreign Host means DNS rebinding; a foreign Origin means
- * another website in the user's browser. Either could plant notes that Claude would then act on.
+ * another website in the user's browser. Either could plant notes that the agent would then act on.
  */
 function checkCaller(req: IncomingMessage): void {
   const port = req.socket.localPort;
