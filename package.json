@@ -23,6 +23,7 @@
     "review": "node bin/calque.mjs review",
     "feedback": "node bin/calque.mjs feedback",
     "report": "node bin/calque.mjs report",
+    "export": "node bin/calque.mjs export",
     "mcp": "node bin/calque.mjs mcp"
   },
   "dependencies": {

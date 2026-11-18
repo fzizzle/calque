@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { annotationCollection, exportedNotes, type ExportSheet } from "../src/export";
+import { annotationCollection, ExportError, exportedNotes, writeExport, type ExportSheet } from "../src/export";
 import type { FeedbackFile } from "../src/feedback";
-import { buildReport } from "../src/report";
+import { buildReport, REPORT_CSP } from "../src/report";
+import { png } from "./helpers";
 
 export const DRAWING =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 297" width="420mm" height="297mm"><rect width="420" height="297" fill="#fff"/>' +
@@ -168,5 +169,114 @@ describe("buildReport only", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+const NOW = "2026-11-14T12:00:00.000Z";
+
+/** A temp design `a` and an empty temp folder to export into; `fn` gets both. */
+function withDesign(fn: (design: string, out: string) => void, opts: { ext?: "svg" | "png"; fb?: FeedbackFile } = {}): void {
+  const root = mkdtempSync(join(tmpdir(), "calque-export-"));
+  try {
+    const design = join(root, "a");
+    mkdirSync(join(design, "feedback"), { recursive: true });
+    const ext = opts.ext ?? "svg";
+    const body = ext === "svg" ? Buffer.from(DRAWING + "<script>alert(1)</script>") : png(40, 30);
+    const fb = opts.fb ?? feedback;
+    writeFileSync(join(design, `sketch.${ext}`), body);
+    for (const n of [1, 2]) writeFileSync(join(design, "feedback", `round-${n}.${ext}`), body);
+    writeFileSync(join(design, "feedback", "n1-area.png"), png(5, 5));
+    writeFileSync(join(design, "feedback", "n1-1.png"), png(6, 6));
+    writeFileSync(join(design, "feedback.json"), JSON.stringify(fb));
+    fn(design, join(root, "out"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const opts = { now: NOW, version: "1.2.3" };
+
+describe("writeExport", () => {
+  it("writes the drawings, the images, the report and the annotations", () => {
+    withDesign((d, out) => {
+      writeExport(d, "a", out, opts);
+      expect(readdirSync(out).sort()).toEqual(["annotations.json", "images", "report.html", "round-1.svg", "round-2.svg", "sketch.svg"]);
+      expect(readdirSync(join(out, "images")).sort()).toEqual(["n1-1.png", "n1-area.png"]);
+      expect(readFileSync(join(out, "images", "n1-1.png"))).toEqual(readFileSync(join(d, "feedback", "n1-1.png")));
+      for (const f of readdirSync(out).filter((f) => f.endsWith(".svg"))) expect(readFileSync(join(out, f), "utf8")).not.toContain("<script");
+      expect(JSON.parse(readFileSync(join(out, "annotations.json"), "utf8")).first.items).toHaveLength(3);
+      const html = readFileSync(join(out, "report.html"), "utf8");
+      expect(html).toContain(REPORT_CSP);
+      expect(html).not.toContain("secret draft");
+    });
+  });
+
+  it("keeps to one round's snapshot with --round, and still includes the current drawing", () => {
+    withDesign((d, out) => {
+      writeExport(d, "a", out, { ...opts, round: 1 });
+      expect(existsSync(join(out, "sketch.svg"))).toBe(true);
+      expect(existsSync(join(out, "round-1.svg"))).toBe(true);
+      expect(existsSync(join(out, "round-2.svg"))).toBe(false);
+    });
+  });
+
+  it("rewrites an earlier export", () => {
+    withDesign((d, out) => {
+      mkdirSync(out);
+      writeFileSync(join(out, "annotations.json"), "{}");
+      writeFileSync(join(out, "stale.txt"), "x");
+      writeExport(d, "a", out, opts);
+      expect(existsSync(join(out, "stale.txt"))).toBe(false);
+      expect(existsSync(join(out, "report.html"))).toBe(true);
+    });
+  });
+
+  it("touches nothing in a folder that isn't an earlier export", () => {
+    withDesign((d, out) => {
+      mkdirSync(out);
+      writeFileSync(join(out, "keep.txt"), "x");
+      expect(() => writeExport(d, "a", out, opts)).toThrow(ExportError);
+      expect(readdirSync(out)).toEqual(["keep.txt"]);
+    });
+  });
+
+  it("warns about a missing snapshot and points the note at the current drawing", () => {
+    withDesign((d, out) => {
+      rmSync(join(d, "feedback", "round-1.svg"));
+      const { warnings } = writeExport(d, "a", out, opts);
+      expect(warnings).toContain("Round 1's drawing is missing; its notes point at the current drawing.");
+      const n1 = JSON.parse(readFileSync(join(out, "annotations.json"), "utf8")).first.items.find((i: any) => i.id === "urn:calque:a:n1");
+      expect(n1.target).toHaveLength(1);
+      expect(n1.target[0].source).toBe("sketch.svg");
+    });
+  });
+
+  it("warns about a missing image", () => {
+    withDesign((d, out) => {
+      rmSync(join(d, "feedback", "n1-1.png"));
+      expect(writeExport(d, "a", out, opts).warnings).toContain("Image missing: feedback/n1-1.png");
+    });
+  });
+
+  it("copies a PNG drawing as it is and selects with xywh", () => {
+    const fb: FeedbackFile = { ...feedback, rounds: feedback.rounds.map((r) => ({ ...r, sketchSnapshot: r.sketchSnapshot.replace(".svg", ".png") })) };
+    withDesign(
+      (d, out) => {
+        writeExport(d, "a", out, opts);
+        expect(readFileSync(join(out, "sketch.png"))).toEqual(readFileSync(join(d, "sketch.png")));
+        const n2 = JSON.parse(readFileSync(join(out, "annotations.json"), "utf8")).first.items.find((i: any) => i.id === "urn:calque:a:n2");
+        expect(n2.target[0].selector.type).toBe("FragmentSelector");
+        expect(n2.target[0].selector.value).toContain("xywh=");
+      },
+      { ext: "png", fb },
+    );
+  });
+
+  it("refuses a design with no sent notes", () => {
+    const fb: FeedbackFile = { ...feedback, notes: feedback.notes.filter((n) => n.status === "draft") };
+    withDesign((d, out) => {
+      expect(() => writeExport(d, "a", out, opts)).toThrow(/Nothing to export for a: no sent notes\./);
+      expect(() => writeExport(d, "a", out, { ...opts, round: 3 })).toThrow(/no sent notes in round 3/);
+    }, { fb });
   });
 });

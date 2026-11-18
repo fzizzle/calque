@@ -59,15 +59,29 @@ A note records where it is in the drawing's own units. An SVG drawn by [toile](h
 | `calque report` | writes a report per design to `out/calque/` |
 | `calque report <design> --round 2 --out file.html` | one design, one round, as it was sent |
 | `calque report --colour green` | the colour: `lilac-green` (default), `lilac`, `green` or `none` |
+| `calque export <design> --out folder` | the sent notes as one folder for someone without calque |
 | `calque mcp` | serves the notes to an agent over MCP |
 | `calque feedback` | lists the notes waiting for a reply |
 | `calque feedback wait` | waits until notes are sent, then lists them |
 | `calque feedback reply <design> <id> "<text>" --commit <sha>` | answers a note |
 | `calque feedback wontfix <design> <id> "<reason>"` | declines a note |
 
-In this repo, run them as `npm run review`, `npm run report` and `npm run feedback`, with arguments after `--`.
+In this repo, run them as `npm run review`, `npm run report`, `npm run export` and `npm run feedback`, with arguments after `--`.
 
 There are two ways to hand the notes to an agent. An agent that runs `calque feedback wait` in the background is woken when you press Send. An agent that speaks MCP can use `calque mcp` instead (below). Either way, you don't have to tell it to check.
+
+## Handing notes to someone without calque
+
+`calque export` writes one folder per design that has sent notes, to `out/calque/<design>-notes`. Use `--out <folder>` to choose where, and `--round <n>` to keep to one round. A folder that is already an earlier export is replaced; any other folder is left alone.
+
+```
+<design>-notes/
+  report.html        the report, for anyone with a browser
+  annotations.json   the notes and replies as W3C Web Annotations
+  sketch.svg         the drawing now, with scripts removed
+  round-1.svg        the drawing as each round was sent
+  images/            the images attached to the notes
+```
 
 ## From an agent
 

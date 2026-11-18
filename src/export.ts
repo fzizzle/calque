@@ -1,8 +1,10 @@
-import { basename, extname } from "node:path";
-import type { DrawingKind } from "./drawing";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, extname, join } from "node:path";
+import { sheetSvg, withoutScripts, type Drawing, type DrawingKind } from "./drawing";
 import { isAreaShot, type FeedbackFile, type Note } from "./feedback";
 import { placedRect } from "./page/geometry.js";
-import { placeNote, type Views } from "./report";
+import { buildReport, placeNote, viewMatrices, type Views } from "./report";
+import { drawingOf, feedbackFilePath, readFeedback, snapshotOf } from "./store";
 
 /**
  * A design's sent notes as a W3C Web Annotation collection. Pure: writing the files is the caller's.
@@ -107,4 +109,76 @@ export function annotationCollection(input: {
     total: items.length,
     first: { type: "AnnotationPage", startIndex: 0, items },
   };
+}
+
+/** The export can't be written: nothing to export, or a folder it would overwrite. */
+export class ExportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ExportError";
+  }
+}
+
+const sheetOf = (d: Drawing): ExportSheet => ({ file: d.name, kind: d.kind, views: d.kind === "image" ? {} : viewMatrices(sheetSvg(d)) });
+
+/**
+ * Write a design's sent notes to `outDir`: the drawings (scripts stripped from SVGs), the note images,
+ * `report.html` and `annotations.json`. The current drawing is always in; `round` limits the snapshots
+ * and the notes. An earlier export in `outDir` is replaced; any other non-empty folder is left alone.
+ */
+export function writeExport(designDir: string, design: string, outDir: string, opts: { round?: number; now: string; version: string }): { warnings: string[] } {
+  const { round } = opts;
+  const feedback = readFeedback(designDir);
+  const notes = exportedNotes(feedback, round);
+  if (!notes.length) throw new ExportError(`Nothing to export for ${design}: no sent notes${round === undefined ? "" : ` in round ${round}`}.`);
+  if (existsSync(outDir) && readdirSync(outDir).length && !existsSync(join(outDir, "annotations.json"))) {
+    throw new ExportError(`${outDir} isn't empty and isn't an earlier export. Pick another --out.`);
+  }
+
+  const warnings: string[] = [];
+  const current = drawingOf(designDir);
+  const drawings: Drawing[] = [current];
+  const snapshots = new Map<number, Drawing>();
+  const rounds = round === undefined ? [...new Set(notes.flatMap((n) => n.rounds))].sort((a, b) => a - b) : [round];
+  for (const r of rounds) {
+    const d = snapshotOf(designDir, feedback, r);
+    if (d) {
+      snapshots.set(r, d);
+      drawings.push(d);
+    } else warnings.push(`Round ${r}'s drawing is missing; its notes point at the current drawing.`);
+  }
+
+  // Everything that can fail is built before anything is removed or written.
+  const ids = new Set(notes.map((n) => n.id));
+  const report = buildReport(designDir, design, { round, now: opts.now, only: (n) => ids.has(n.id) });
+  const annotations = annotationCollection({
+    design,
+    version: opts.version,
+    feedback,
+    round,
+    now: sheetOf(current),
+    snapshot: (r) => {
+      const d = snapshots.get(r);
+      return d ? sheetOf(d) : null;
+    },
+  });
+
+  if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  for (const d of drawings) {
+    if (d.kind === "svg") writeFileSync(join(outDir, d.name), withoutScripts(readFileSync(d.path, "utf8")));
+    else copyFileSync(d.path, join(outDir, d.name));
+  }
+  for (const rel of new Set(notes.flatMap((n) => n.images))) {
+    const path = feedbackFilePath(designDir, rel);
+    if (!path) {
+      warnings.push(`Image missing: ${rel}`);
+      continue;
+    }
+    mkdirSync(join(outDir, "images"), { recursive: true });
+    copyFileSync(path, join(outDir, "images", basename(rel)));
+  }
+  writeFileSync(join(outDir, "report.html"), report);
+  writeFileSync(join(outDir, "annotations.json"), JSON.stringify(annotations, null, 2) + "\n");
+  return { warnings };
 }

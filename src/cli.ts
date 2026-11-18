@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { runExportCli } from "./cli/export";
 import { runFeedbackCli, runFeedbackWait } from "./cli/feedback";
 import { runMcp } from "./cli/mcp";
 import { runReportCli } from "./cli/report";
@@ -21,6 +22,7 @@ const USAGE = `Usage: calque [--dir <folder>] <command>
   feedback reply <design> <id> "<text>" [--commit <sha>]
   feedback wontfix <design> <id> "<reason>"
   report [<design> [--round <n>] [--out <file>]]
+  export [<design> [--round <n>]] [--out <folder>]   hand the notes to someone without calque
   mcp                            serve the notes to an agent over MCP (stdio)
 
 The folder holds one subfolder per design, each with a drawing (SVG, PNG, JPEG, WebP or PDF).
@@ -43,7 +45,7 @@ if (args.includes("--help") || args.includes("-h")) {
   const [cmd, ...rest] = args;
   const designsDir = resolve(dir);
 
-  if (!cmd || !["review", "feedback", "report", "mcp"].includes(cmd) || !dir) {
+  if (!cmd || !["review", "feedback", "report", "export", "mcp"].includes(cmd) || !dir) {
     console.error(USAGE);
     process.exitCode = 2;
   } else if (!existsSync(designsDir)) {
@@ -58,5 +60,6 @@ if (args.includes("--help") || args.includes("-h")) {
   } else if (cmd === "feedback" && rest[0] === "wait") process.exitCode = await runFeedbackWait(rest.slice(1), undefined, designsDir);
   else if (cmd === "feedback") process.exitCode = runFeedbackCli(rest, undefined, designsDir);
   else if (cmd === "mcp") process.exitCode = await runMcp(designsDir, process.stdin, process.stdout);
+  else if (cmd === "export") process.exitCode = runExportCli(rest, undefined, { designs: designsDir, out: resolve("out/calque") });
   else process.exitCode = runReportCli(rest, undefined, { designs: designsDir, out: resolve("out/calque") });
 }
