@@ -148,6 +148,7 @@ describe("annotationCollection", () => {
     const [n1, , n2] = items(make({ snapshot: () => null }));
     expect(n1.target).toHaveLength(1);
     expect(n1.target[0].source).toBe("sketch.svg");
+    expect(n1.target[0]["calque:point"]).toEqual([120, 110]);
     expect(n2.target).toHaveLength(1);
     expect(n2.target[0].source).toBe("sketch.svg");
     expect(n2.target[0].selector.value).toContain('x="10" y="20" width="20" height="20"');

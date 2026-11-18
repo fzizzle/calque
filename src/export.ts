@@ -58,7 +58,7 @@ export function annotationCollection(input: {
     const sheet = r === undefined ? null : input.snapshot(r);
     const targets: Record<string, unknown>[] = [];
     if (sheet) targets.push(target(n, sheet, `round ${r}`, sheet.views));
-    if (!sheet || (n.target.view !== "sheet" && now.views[n.target.view])) targets.push(target(n, now, "now", sheet ? now.views : {}));
+    if (!sheet || (n.target.view !== "sheet" && now.views[n.target.view])) targets.push(target(n, now, "now", now.views));
 
     const body: Record<string, unknown>[] = [];
     if (n.text.trim()) body.push({ type: "TextualBody", value: n.text, format: "text/plain", purpose: "commenting" });
@@ -71,7 +71,7 @@ export function annotationCollection(input: {
     if (sentAt) note.created = sentAt;
     Object.assign(note, {
       creator: person,
-      body,
+      ...(body.length ? { body } : {}),
       target: targets,
       "calque:status": n.status,
       "calque:rounds": n.rounds,
