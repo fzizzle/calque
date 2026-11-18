@@ -91,6 +91,13 @@ export function imageSize(b: Buffer): [number, number] | null {
   return null;
 }
 
+/** The MIME type of a PNG, JPEG or WebP, read from its header whatever the file is called. Null when it isn't one. */
+export function imageType(b: Buffer): "image/png" | "image/jpeg" | "image/webp" | null {
+  const size = imageSize(b);
+  if (!size || !size[0] || !size[1]) return null;
+  return b[0] === 0x89 ? "image/png" : b[0] === 0xff ? "image/jpeg" : "image/webp";
+}
+
 function imageSheet(d: Drawing): string {
   const bytes = readFileSync(d.path);
   const size = imageSize(bytes);
