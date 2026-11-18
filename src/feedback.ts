@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Review notes on a design's drawing: what the user pinned, what Claude replied, and where each note
+ * Review notes on a design's drawing: what the user pinned, what the agent replied, and where each note
  * is in its round trip. Every function here is pure; reading and writing the file is store.ts.
  */
 

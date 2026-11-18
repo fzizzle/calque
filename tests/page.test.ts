@@ -105,7 +105,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#send").textContent()).toBe("Send 1 note");
     await page.click("#send");
     await expect.poll(() => page.locator('.note[data-status="sent"]').count()).toBe(1);
-    expect(await page.locator("#sentText").textContent()).toBe("Sent round 1. Tell Claude: check feedback");
+    expect(await page.locator("#sentText").textContent()).toBe("Sent round 1. Tell your agent: check feedback");
 
     const dir = join(root, "tee");
     const note = readFeedback(dir).notes[0];
@@ -119,6 +119,7 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator('.note[data-status="answered"]').count(), { interval: 20 }).toBe(1);
     expect(Date.now() - started).toBeLessThan(1000);
     expect(await page.locator(".thread").textContent()).toContain("Shortened by 20 mm.");
+    expect(await page.locator(".thread .who").first().textContent()).toMatch(/^Agent(, in [0-9a-f]{7})?$/);
 
     await page.click("text=Reopen");
     await page.keyboard.type("still too long");
@@ -129,13 +130,13 @@ describe.skipIf(!browserPath)("the review page in a browser", () => {
     await expect.poll(() => page.locator("#matMessage").textContent()).toContain("Round 1, as sent");
     expect(await page.locator(".note").count()).toBe(1);
     expect(await page.locator(".review-pin").count()).toBe(1);
-    // Nothing is sent from an old round; Now brings the button back, and the line that says what to tell Claude.
+    // Nothing is sent from an old round; Now brings the button back, and the line that says what to tell the agent.
     expect(await page.locator("#send").isHidden()).toBe(true);
     expect(await page.locator("#sentLine").isHidden()).toBe(true);
     await page.click("#rounds >> text=Now");
     await expect.poll(() => page.locator("#send").isVisible()).toBe(true);
     expect(await page.locator("#sentLine").isVisible()).toBe(true);
-    expect(await page.locator("#sentText").textContent()).toBe("Sent round 1. Tell Claude: check feedback");
+    expect(await page.locator("#sentText").textContent()).toBe("Sent round 1. Tell your agent: check feedback");
   }, 30000);
 
   it("an image over 10 MB is refused on the page", async () => {

@@ -627,7 +627,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-.thread li.by-claude {
+.thread li.by-agent {
   padding-left: 12px;
   border-left: 2px solid var(--accent);
 }

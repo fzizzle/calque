@@ -307,7 +307,7 @@ function thumbEl(n) {
 
 /**
  * Render a note's area of the sheet to a PNG, with the area outlined and the clicked spot marked, so
- * Claude sees what the user pointed at. Annotations are left out.
+ * the agent sees what the user pointed at. Annotations are left out.
  * @param {Target} target @returns {Promise<Blob|null>}
  */
 async function shotPng(target) {
@@ -356,7 +356,7 @@ async function shotPng(target) {
   }
 }
 
-/** Take the note's area screenshot and store it on the note, for Claude. @param {Note} n */
+/** Take the note's area screenshot and store it on the note, for the agent. @param {Note} n */
 async function saveAreaShot(n) {
   const png = await shotPng(n.target);
   if (!png) return;
@@ -764,8 +764,8 @@ async function removeImage(n, path) {
 function threadEl(n) {
   const ol = h("ol", "thread");
   for (const e of n.thread) {
-    const li = h("li", e.by === "claude" ? "by-claude" : "by-user");
-    li.append(h("span", "who", e.by === "claude" ? (e.commit ? `Claude, in ${e.commit.slice(0, 7)}` : "Claude") : "You"));
+    const li = h("li", e.by === "claude" ? "by-agent" : "by-user");
+    li.append(h("span", "who", e.by === "claude" ? (e.commit ? `Agent, in ${e.commit.slice(0, 7)}` : "Agent") : "You"));
     li.append(document.createTextNode(e.text));
     ol.append(li);
   }
@@ -1029,7 +1029,7 @@ const isBlank = (n) => !n.text.trim() && n.thread.length === 0 && !n.images.some
 
 const blankDrafts = () => state.feedback.notes.filter((n) => n.status === "draft" && isBlank(n)).length;
 
-/** What the last Send on this design says to tell Claude; empty until then. */
+/** What the last Send on this design says to tell the agent; empty until then. */
 let sentMessage = "";
 
 function updateSend() {
@@ -1253,7 +1253,7 @@ async function sendNotes() {
     state.feedback = await api(`${designPath()}/feedback`);
     sentMessage = `Sent round ${round.n}. ${
       blank ? `${blank} blank ${blank === 1 ? "note left as a draft" : "notes left as drafts"}. ` : ""
-    }Tell Claude: check feedback`;
+    }Tell your agent: check feedback`;
     ui.sentText.textContent = sentMessage;
     ui.copyCheck.textContent = "Copy";
     renderAll();

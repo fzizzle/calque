@@ -13,7 +13,7 @@ import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } fro
  * close-up, the note, its reference images and the conversation. It prints to PDF from a browser.
  */
 
-type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
+export type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
 type Rect = [number, number, number, number];
 type Placed = { tip?: { x: number; y: number }; rect?: Rect };
 
@@ -163,6 +163,14 @@ export type ReportInput = {
   snapshot?: (round: number) => string | null;
 };
 
+export type Views = Partial<Record<"front" | "back", Matrix>>;
+
+/** Where a note sits on a sheet whose views are `views`: through its view's transform, or as recorded. */
+export function placeNote(n: Note, views: Views): Placed {
+  const m = n.target.view === "sheet" ? IDENTITY : (views[n.target.view] ?? null);
+  return placeTarget(n.target, m, m ? IDENTITY : null);
+}
+
 export function renderReport(input: ReportInput): string {
   const { design, feedback, round } = input;
   const { viewBox, inner } = splitSvg(input.drawingSvg);
@@ -172,11 +180,7 @@ export function renderReport(input: ReportInput): string {
   const blank = inRound.length - notes.length;
   // A note on the whole sheet is already in sheet units. One on a view is placed through that view's
   // transform, so it stays on the garment after a redraw; on a round's snapshot it is where it was made.
-  const place = (n: Note, on: Partial<Record<"front" | "back", Matrix>>): Placed => {
-    const m = n.target.view === "sheet" ? IDENTITY : (on[n.target.view] ?? null);
-    return placeTarget(n.target, m, m ? IDENTITY : null);
-  };
-  const placed = new Map(notes.map((n) => [n.id, place(n, views)]));
+  const placed = new Map(notes.map((n) => [n.id, placeNote(n, views)]));
 
   // A note with a reply also shows the drawing as it was when last sent. Each round's drawing goes in
   // once, as an image (a second inline copy would repeat the first one's ids), and the close-ups crop it.
@@ -204,7 +208,7 @@ export function renderReport(input: ReportInput): string {
     const r = sentRound(n);
     const snap = r === undefined ? undefined : snapshots.get(r);
     if (r === undefined || !snap) return now;
-    const then = closeUp(n, place(n, snap.views), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
+    const then = closeUp(n, placeNote(n, snap.views), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
     return `<p class="rp-when">As sent, round ${r}</p><div class="rp-crop">${then}</div><p class="rp-when">Now</p>${now}`;
   };
   const pinR = viewBox[2] * 0.011;
@@ -249,7 +253,7 @@ export function renderReport(input: ReportInput): string {
       const thread = n.thread
         .map(
           (e) =>
-            `<li class="rp-from-${e.by === "claude" ? "claude" : "you"}"><p class="rp-by"><span>${e.by === "claude" ? "Claude" : "You"}, ${day(e.at)}</span>` +
+            `<li class="rp-from-${e.by === "claude" ? "agent" : "you"}"><p class="rp-by"><span>${e.by === "claude" ? "Agent" : "You"}, ${day(e.at)}</span>` +
             `${e.commit ? `<span class="rp-commit">commit ${esc(e.commit.slice(0, 7))}</span>` : ""}</p><p>${esc(e.text)}</p></li>`,
         )
         .join("");
@@ -311,7 +315,7 @@ function firstLine(n: Note): string {
 }
 
 /** Build a design's report from disk. `round` reports that round on its own snapshot. */
-export function buildReport(designDir: string, design: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
+export function buildReport(designDir: string, design: string, opts: { round?: number; now: string; backHref?: string; look?: Look; only?: (n: Note) => boolean }): string {
   const feedback = readFeedback(designDir);
   const drawing = opts.round === undefined ? drawingOf(designDir) : snapshotOf(designDir, feedback, opts.round);
   if (!drawing) throw new ReportError(`No round ${opts.round} for ${design}.`);
@@ -328,7 +332,8 @@ export function buildReport(designDir: string, design: string, opts: { round?: n
       return null; // a snapshot that is gone or unreadable only costs the "as sent" close-up
     }
   };
-  return renderReport({ design, feedback, drawingSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
+  const shown = opts.only ? { ...feedback, notes: feedback.notes.filter(opts.only) } : feedback;
+  return renderReport({ design, feedback: shown, drawingSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
 }
 
 const ICON_BACK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;
@@ -431,7 +436,7 @@ var(--tick) right bottom/9px 1px no-repeat,var(--tick) right bottom/1px 9px no-r
 .rp-ref{display:block;max-width:260px;max-height:220px;box-shadow:var(--shadow-paper)}
 .rp-thread{max-width:60ch;margin:20px 0 0;padding:0;list-style:none}
 .rp-thread li{margin-top:8px;padding:12px 14px 13px;border-left:2px solid var(--rule-strong);background:#f6f7f7}
-.rp-thread li.rp-from-claude{border-left-color:var(--accent-paper);background:color-mix(in srgb,var(--accent-paper) 6%,#f6f7f7)}
+.rp-thread li.rp-from-agent{border-left-color:var(--accent-paper);background:color-mix(in srgb,var(--accent-paper) 6%,#f6f7f7)}
 .rp-by{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:3px;color:var(--ink-soft);font-size:var(--t-small)}
 .rp-commit{color:var(--accent-paper);font-variant-numeric:tabular-nums}
 .rp-thread p:last-child{font-size:var(--t-read);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
