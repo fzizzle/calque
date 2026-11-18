@@ -1,5 +1,5 @@
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { drawingAt, findDrawing, type Drawing } from "./drawing";
 import { emptyFeedback, FeedbackError, parseFeedback, type FeedbackFile } from "./feedback";
 
@@ -168,10 +168,19 @@ export function stamp(designDir: string): { drawing: number; feedback: number } 
   return { drawing: d ? mtime(d.path) : 0, feedback: mtime(join(designDir, FEEDBACK)) };
 }
 
-/** Absolute path for `feedback/<name>` when that file exists, else null. Nothing else is reachable. */
+/**
+ * Absolute path for `feedback/<name>` when that file exists, else null. Nothing else is reachable: a
+ * symlink, or a `feedback/` that is one, could point anywhere, so neither is followed.
+ */
 export function feedbackFilePath(designDir: string, rel: string): string | null {
   const m = /^feedback\/([^/\\]+)$/.exec(rel);
   if (!m || m[1] !== basename(m[1]) || m[1].startsWith(".")) return null;
-  const path = join(designDir, FILES, m[1]);
-  return existsSync(path) && statSync(path).isFile() ? path : null;
+  const dir = join(designDir, FILES);
+  const path = join(dir, m[1]);
+  try {
+    if (!lstatSync(dir).isDirectory() || !lstatSync(path).isFile()) return null;
+    return dirname(realpathSync(path)) === join(realpathSync(designDir), FILES) ? path : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -139,6 +139,17 @@ describe("list_notes", () => {
     rmSync(join(root, "a", "feedback", "n2-1.png"));
     const r = await tool(make(), "list_notes", {});
     expect(r.content.some((c: any) => c.text?.startsWith("Image missing:"))).toBe(true);
+  });
+
+  it("doesn't follow a symlinked image out of the design", async () => {
+    const secret = join(root, "secret.png");
+    writeFileSync(secret, Buffer.concat([PNG_A, Buffer.from("SECRET")]));
+    rmSync(join(root, "a", "feedback", "n2-1.png"));
+    symlinkSync(secret, join(root, "a", "feedback", "n2-1.png"));
+    const r = await tool(make(), "list_notes", {});
+    expect(r.content.filter((c: any) => c.type === "image")).toHaveLength(1);
+    expect(JSON.stringify(r)).not.toContain(Buffer.concat([PNG_A, Buffer.from("SECRET")]).toString("base64"));
+    expect(r.content.some((c: any) => c.text === "Image missing: feedback/n2-1.png")).toBe(true);
   });
 
   it("still lists the rest when one design is broken", async () => {

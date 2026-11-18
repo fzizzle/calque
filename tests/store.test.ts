@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -95,6 +95,29 @@ describe("review store", () => {
     for (const bad of ["../spec.json", "feedback/../spec.json", "feedback/missing.png", "sketch.svg", "feedback/"]) {
       expect(feedbackFilePath(designDir, bad)).toBeNull();
     }
+  });
+
+  it("feedbackFilePath refuses a symlink, and a feedback/ that is one", () => {
+    writeFileSync(join(root, "secret.txt"), "secret");
+    mkdirSync(join(designDir, "feedback"));
+    writeFileSync(join(designDir, "feedback", "real.png"), PNG);
+    symlinkSync(join(root, "secret.txt"), join(designDir, "feedback", "n1-1.png"));
+    symlinkSync(join(designDir, "feedback", "real.png"), join(designDir, "feedback", "n1-2.png"));
+    expect(feedbackFilePath(designDir, "feedback/real.png")).toBe(join(designDir, "feedback", "real.png"));
+    expect(feedbackFilePath(designDir, "feedback/n1-1.png")).toBeNull();
+    expect(feedbackFilePath(designDir, "feedback/n1-2.png")).toBeNull();
+    // A whole feedback/ pointing elsewhere.
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere", "n1-1.png"), PNG);
+    symlinkSync(join(root, "elsewhere"), join(root, "b", "feedback"));
+    expect(feedbackFilePath(join(root, "b"), "feedback/n1-1.png")).toBeNull();
+  });
+
+  it("feedbackFilePath works through a symlinked design folder", () => {
+    mkdirSync(join(designDir, "feedback"));
+    writeFileSync(join(designDir, "feedback", "real.png"), PNG);
+    symlinkSync(designDir, join(root, "linked"));
+    expect(feedbackFilePath(join(root, "linked"), "feedback/real.png")).toBe(join(root, "linked", "feedback", "real.png"));
   });
 
   it("updateFeedback leaves no temp or lock file behind, even when the change throws", () => {

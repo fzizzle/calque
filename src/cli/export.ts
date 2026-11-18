@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { consoleIO, type CliIO } from "./io";
 import { DrawingError } from "../drawing";
-import { ExportError, writeExport } from "../export";
+import { ExportError, isWithin, writeExport } from "../export";
 import { ReportError } from "../report";
 import { CorruptFeedbackError, listDesigns, resolveDesign } from "../store";
 import { VERSION } from "../version";
@@ -35,6 +35,10 @@ export function runExportCli(
   }
   if ((round !== undefined && !(Number.isInteger(round) && round > 0)) || (args.includes("--out") && !out) || (!design && round !== undefined)) {
     io.error(USAGE);
+    return 2;
+  }
+  if (out && isWithin(out, dirs.designs)) {
+    io.error(`${out} is in the designs folder. Pick another --out.`);
     return 2;
   }
   const all = listDesigns(dirs.designs);

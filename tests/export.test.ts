@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -171,13 +171,25 @@ describe("writeExport", () => {
 
   it("rewrites an earlier export", () => {
     withDesign((d, out) => {
-      mkdirSync(out);
-      writeFileSync(join(out, "annotations.json"), "{}");
+      writeExport(d, "a", out, opts);
       writeFileSync(join(out, "stale.txt"), "x");
       writeExport(d, "a", out, opts);
       expect(existsSync(join(out, "stale.txt"))).toBe(false);
       expect(existsSync(join(out, "report.html"))).toBe(true);
     });
+  });
+
+  it("touches nothing in a folder whose annotations.json isn't calque's", () => {
+    for (const foreign of ["{}", "not json", JSON.stringify({ type: "AnnotationCollection", generator: { name: "annotorious" } }), JSON.stringify({ images: [], annotations: [] })]) {
+      withDesign((d, out) => {
+        mkdirSync(out);
+        writeFileSync(join(out, "annotations.json"), foreign);
+        writeFileSync(join(out, "image-001.jpg"), "x");
+        expect(() => writeExport(d, "a", out, opts)).toThrow("isn't empty and isn't an earlier export");
+        expect(readdirSync(out).sort()).toEqual(["annotations.json", "image-001.jpg"]);
+        expect(readFileSync(join(out, "annotations.json"), "utf8")).toBe(foreign);
+      });
+    }
   });
 
   it("touches nothing in a folder that isn't an earlier export", () => {
@@ -207,6 +219,19 @@ describe("writeExport", () => {
     });
   });
 
+  it("doesn't follow a symlinked image out of the design", () => {
+    withDesign((d, out) => {
+      const secret = join(d, "..", "secret.png");
+      writeFileSync(secret, Buffer.concat([png(2, 2), Buffer.from("SECRET-BYTES")]));
+      rmSync(join(d, "feedback", "n1-1.png"));
+      symlinkSync(secret, join(d, "feedback", "n1-1.png"));
+      expect(writeExport(d, "a", out, opts).warnings).toContain("Image missing: feedback/n1-1.png");
+      expect(existsSync(join(out, "images", "n1-1.png"))).toBe(false);
+      const b64 = readFileSync(secret).toString("base64");
+      expect(readFileSync(join(out, "report.html"), "utf8")).not.toContain(b64.slice(0, 40));
+    });
+  });
+
   it("copies a PNG drawing as it is and selects with xywh", () => {
     const fb: FeedbackFile = { ...feedback, rounds: feedback.rounds.map((r) => ({ ...r, sketchSnapshot: r.sketchSnapshot.replace(".svg", ".png") })) };
     withDesign(
@@ -228,6 +253,25 @@ describe("writeExport", () => {
       expect(() => writeExport(d, "a", join(d, ".."), opts)).toThrow(ExportError);
       expect(existsSync(join(d, "sketch.svg"))).toBe(true);
       expect(existsSync(join(d, "feedback.json"))).toBe(true);
+    });
+  });
+
+  it("knows a folder holds the design through a symlink, or when the design's name starts with ..", () => {
+    withDesign((d, out) => {
+      writeExport(d, "a", out, opts);
+      const link = join(d, "..", "link");
+      symlinkSync(join(d, ".."), link);
+      expect(() => writeExport(d, "a", link, opts)).toThrow("is or holds the design folder");
+      expect(existsSync(join(d, "sketch.svg"))).toBe(true);
+    });
+    withDesign((d, out) => {
+      // A design called "..a" inside the --out folder, which already holds an earlier export.
+      writeExport(d, "a", out, opts);
+      const dotted = join(out, "..a");
+      mkdirSync(join(dotted, "feedback"), { recursive: true });
+      for (const f of ["sketch.svg", "feedback.json", "feedback/round-1.svg", "feedback/round-2.svg"]) writeFileSync(join(dotted, f), readFileSync(join(d, f)));
+      expect(() => writeExport(dotted, "..a", out, opts)).toThrow("is or holds the design folder");
+      expect(existsSync(join(dotted, "sketch.svg"))).toBe(true);
     });
   });
 
