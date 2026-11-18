@@ -22,7 +22,8 @@
     "calque": "node bin/calque.mjs",
     "review": "node bin/calque.mjs review",
     "feedback": "node bin/calque.mjs feedback",
-    "report": "node bin/calque.mjs report"
+    "report": "node bin/calque.mjs report",
+    "mcp": "node bin/calque.mjs mcp"
   },
   "dependencies": {
     "tsx": "^4.23.15",

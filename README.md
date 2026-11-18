@@ -59,6 +59,7 @@ A note records where it is in the drawing's own units. An SVG drawn by [toile](h
 | `calque report` | writes a report per design to `out/calque/` |
 | `calque report <design> --round 2 --out file.html` | one design, one round, as it was sent |
 | `calque report --colour green` | the colour: `lilac-green` (default), `lilac`, `green` or `none` |
+| `calque mcp` | serves the notes to an agent over MCP |
 | `calque feedback` | lists the notes waiting for a reply |
 | `calque feedback wait` | waits until notes are sent, then lists them |
 | `calque feedback reply <design> <id> "<text>" --commit <sha>` | answers a note |
@@ -66,7 +67,39 @@ A note records where it is in the drawing's own units. An SVG drawn by [toile](h
 
 In this repo, run them as `npm run review`, `npm run report` and `npm run feedback`, with arguments after `--`.
 
-An agent that runs `calque feedback wait` in the background is woken when you press Send, so you don't have to tell it to check.
+There are two ways to hand the notes to an agent. An agent that runs `calque feedback wait` in the background is woken when you press Send. An agent that speaks MCP can use `calque mcp` instead (below). Either way, you don't have to tell it to check.
+
+## From an agent
+
+Any agent that speaks MCP can work the notes. `calque mcp` serves four tools over stdio: `list_notes`, `wait_for_notes`, `reply` and `decline`. Notes come with their images, and replies show as from the agent.
+
+Claude Code:
+
+```bash
+claude mcp add calque -- npx calque mcp --dir designs
+```
+
+Cursor, in `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "calque": { "command": "npx", "args": ["calque", "mcp", "--dir", "designs"] }
+  }
+}
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.calque]
+command = "npx"
+args = ["calque", "mcp", "--dir", "designs"]
+```
+
+Windsurf, in `~/.codeium/windsurf/mcp_config.json`, the same JSON as Cursor's.
+
+Paths are relative to where the agent starts the server, so use an absolute path for `--dir` if in doubt.
 
 ## Code
 
