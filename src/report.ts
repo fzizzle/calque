@@ -13,7 +13,7 @@ import { drawingOf, feedbackFilePath, isAreaShot, readFeedback, snapshotOf } fro
  * close-up, the note, its reference images and the conversation. It prints to PDF from a browser.
  */
 
-type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
+export type Matrix = { a: number; b: number; c: number; d: number; e: number; f: number };
 type Rect = [number, number, number, number];
 type Placed = { tip?: { x: number; y: number }; rect?: Rect };
 
@@ -163,6 +163,14 @@ export type ReportInput = {
   snapshot?: (round: number) => string | null;
 };
 
+export type Views = Partial<Record<"front" | "back", Matrix>>;
+
+/** Where a note sits on a sheet whose views are `views`: through its view's transform, or as recorded. */
+export function placeNote(n: Note, views: Views): Placed {
+  const m = n.target.view === "sheet" ? IDENTITY : (views[n.target.view] ?? null);
+  return placeTarget(n.target, m, m ? IDENTITY : null);
+}
+
 export function renderReport(input: ReportInput): string {
   const { design, feedback, round } = input;
   const { viewBox, inner } = splitSvg(input.drawingSvg);
@@ -172,11 +180,7 @@ export function renderReport(input: ReportInput): string {
   const blank = inRound.length - notes.length;
   // A note on the whole sheet is already in sheet units. One on a view is placed through that view's
   // transform, so it stays on the garment after a redraw; on a round's snapshot it is where it was made.
-  const place = (n: Note, on: Partial<Record<"front" | "back", Matrix>>): Placed => {
-    const m = n.target.view === "sheet" ? IDENTITY : (on[n.target.view] ?? null);
-    return placeTarget(n.target, m, m ? IDENTITY : null);
-  };
-  const placed = new Map(notes.map((n) => [n.id, place(n, views)]));
+  const placed = new Map(notes.map((n) => [n.id, placeNote(n, views)]));
 
   // A note with a reply also shows the drawing as it was when last sent. Each round's drawing goes in
   // once, as an image (a second inline copy would repeat the first one's ids), and the close-ups crop it.
@@ -204,7 +208,7 @@ export function renderReport(input: ReportInput): string {
     const r = sentRound(n);
     const snap = r === undefined ? undefined : snapshots.get(r);
     if (r === undefined || !snap) return now;
-    const then = closeUp(n, place(n, snap.views), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
+    const then = closeUp(n, placeNote(n, snap.views), unit, { href: `#rp-round-${r}`, label: `as sent in round ${r}` });
     return `<p class="rp-when">As sent, round ${r}</p><div class="rp-crop">${then}</div><p class="rp-when">Now</p>${now}`;
   };
   const pinR = viewBox[2] * 0.011;
@@ -311,7 +315,7 @@ function firstLine(n: Note): string {
 }
 
 /** Build a design's report from disk. `round` reports that round on its own snapshot. */
-export function buildReport(designDir: string, design: string, opts: { round?: number; now: string; backHref?: string; look?: Look }): string {
+export function buildReport(designDir: string, design: string, opts: { round?: number; now: string; backHref?: string; look?: Look; only?: (n: Note) => boolean }): string {
   const feedback = readFeedback(designDir);
   const drawing = opts.round === undefined ? drawingOf(designDir) : snapshotOf(designDir, feedback, opts.round);
   if (!drawing) throw new ReportError(`No round ${opts.round} for ${design}.`);
@@ -328,7 +332,8 @@ export function buildReport(designDir: string, design: string, opts: { round?: n
       return null; // a snapshot that is gone or unreadable only costs the "as sent" close-up
     }
   };
-  return renderReport({ design, feedback, drawingSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
+  const shown = opts.only ? { ...feedback, notes: feedback.notes.filter(opts.only) } : feedback;
+  return renderReport({ design, feedback: shown, drawingSvg: sheetSvg(drawing), round: opts.round, image, snapshot, now: opts.now, backHref: opts.backHref, look: opts.look });
 }
 
 const ICON_BACK = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;
