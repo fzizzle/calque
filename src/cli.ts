@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { runFeedbackCli, runFeedbackWait } from "./cli/feedback";
 import { runReportCli } from "./cli/report";
 import { runReview } from "./cli/review";
+import { VERSION } from "./version";
 
 /**
  * calque [--dir <folder>] <command>
@@ -34,7 +35,7 @@ const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
   console.log(USAGE);
 } else if (args.includes("--version")) {
-  console.log((JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version);
+  console.log(VERSION);
 } else {
   const dir = option(args, "--dir") ?? process.env.CALQUE_DIR ?? "styles";
   const [cmd, ...rest] = args;

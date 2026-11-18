@@ -1,7 +1,7 @@
-import { join } from "node:path";
 import { consoleIO, type CliIO } from "./io";
-import { FeedbackError, pending, reply, type Note } from "../feedback";
-import { CorruptFeedbackError, isAreaShot, listDesigns, readFeedback, resolveDesign, updateFeedback } from "../store";
+import { FeedbackError } from "../feedback";
+import { CorruptFeedbackError } from "../store";
+import { UnknownDesignError, answerNote, anyWaiting, describeNote, waitingNotes } from "../agent";
 
 /**
  * The agent's side of the review page.
@@ -14,60 +14,11 @@ import { CorruptFeedbackError, isAreaShot, listDesigns, readFeedback, resolveDes
 const USAGE =
   'Usage: calque feedback [list | wait [--timeout <seconds>] | reply <design> <id> "<text>" [--commit <sha>] | wontfix <design> <id> "<reason>"]';
 
-const mm = (v: number) => (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, "");
-const pt = (p: number[]) => p.map(mm).join(", ");
-
-function describeNote(designsDir: string, design: string, n: Note): string {
-  const t = n.target;
-  // On a garment view the first position is in the garment's own mm; a plain drawing has only its sheet.
-  const where =
-    t.view === "sheet"
-      ? t.kind === "point"
-        ? `point at (${pt(t.sheetAt)}) on the sheet`
-        : `box (${pt(t.sheetBox)}) on the sheet`
-      : t.kind === "point"
-        ? `point at (${pt(t.at)}) garment mm, sheet (${pt(t.sheetAt)})`
-        : `box (${pt(t.box)}) garment mm, sheet (${pt(t.sheetBox)})`;
-  const lines = [
-    `### ${design} ${n.id} (round ${n.round})`,
-    `- ${t.view === "sheet" ? "drawing" : `${t.view} view`}: ${t.parts.length ? t.parts.join(", ") : "no named part"}`,
-    `- ${where}`,
-    "",
-    n.text || "(no text)",
-  ];
-  if (n.images.length) lines.push("", ...n.images.map((p) => `- ${isAreaShot(p) ? "area screenshot" : "image"}: ${join(designsDir, design, p)}`));
-  if (n.thread.length) lines.push("", "Thread so far:", ...n.thread.map((e) => `- ${e.by}: ${e.text}`));
-  return lines.join("\n");
-}
-
 function list(designsDir: string, io: CliIO): number {
-  const blocks: string[] = [];
-  let broken = false;
-  for (const design of listDesigns(designsDir)) {
-    try {
-      const waiting = pending(readFeedback(resolveDesign(designsDir, design)!));
-      blocks.push(...waiting.map((n) => describeNote(designsDir, design, n)));
-    } catch (e) {
-      // One unreadable file must not hide the other designs' notes.
-      if (!(e instanceof CorruptFeedbackError)) throw e;
-      io.error(e.message);
-      broken = true;
-    }
-  }
-  io.log(blocks.length ? blocks.join("\n\n") : "No notes waiting.");
-  return broken ? 1 : 0;
-}
-
-/** True when any design has a note waiting. An unreadable file counts, so `wait` stops and reports it. */
-function anyWaiting(designsDir: string): boolean {
-  return listDesigns(designsDir).some((design) => {
-    try {
-      return pending(readFeedback(resolveDesign(designsDir, design)!)).length > 0;
-    } catch (e) {
-      if (e instanceof CorruptFeedbackError) return true;
-      throw e;
-    }
-  });
+  const { found, broken } = waitingNotes(designsDir);
+  for (const m of broken) io.error(m);
+  io.log(found.length ? found.map((f) => describeNote(designsDir, f.design, f.note)).join("\n\n") : "No notes waiting.");
+  return broken.length ? 1 : 0;
 }
 
 /**
@@ -116,15 +67,13 @@ export function runFeedbackCli(args: string[], io: CliIO = consoleIO, designsDir
       io.error(USAGE);
       return 2;
     }
-    const dir = resolveDesign(designsDir, design);
-    if (!dir) {
-      io.error(`No design ${design}. Designs: ${listDesigns(designsDir).join(", ")}`);
-      return 2;
-    }
-    updateFeedback(dir, (f) => reply(f, id, { text, commit, wontfix: cmd === "wontfix" }, new Date().toISOString()));
-    io.log(`${cmd === "wontfix" ? "Declined" : "Answered"} ${design} ${id}.`);
+    io.log(answerNote(designsDir, design, id, { text, commit, wontfix: cmd === "wontfix" }));
     return 0;
   } catch (e) {
+    if (e instanceof UnknownDesignError) {
+      io.error(e.message);
+      return 2;
+    }
     if (e instanceof FeedbackError || e instanceof CorruptFeedbackError) {
       io.error(e.message);
       return 1;
