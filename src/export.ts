@@ -35,9 +35,17 @@ function selector(kind: DrawingKind, rect: [number, number, number, number]): Re
   return { type: "FragmentSelector", conformsTo: "http://www.w3.org/TR/media-frags/", value: `xywh=${x},${y},${w},${h}` };
 }
 
+/** The units of each kind of sheet: the SVG's viewBox, the image's pixels, the PDF page in points as pdftocairo draws it. */
+const UNITS: Record<DrawingKind, string> = { svg: "svg user units", image: "px", pdf: "pt, top-left origin" };
+
 function target(n: Note, sheet: ExportSheet, label: string, views: Views): Record<string, unknown> {
   const placed = placeNote(n, views);
-  const out: Record<string, unknown> = { source: sheet.file, selector: selector(sheet.kind, placedRect(n.target, placed)), "calque:sheet": label };
+  const out: Record<string, unknown> = {
+    source: sheet.file,
+    selector: selector(sheet.kind, placedRect(n.target, placed)),
+    "calque:units": UNITS[sheet.kind],
+    "calque:sheet": label,
+  };
   if (n.target.kind === "point" && placed.tip) out["calque:point"] = [r2(placed.tip.x), r2(placed.tip.y)];
   return out;
 }
@@ -49,6 +57,8 @@ export function annotationCollection(input: {
   round?: number;
   now: ExportSheet;
   snapshot: (round: number) => ExportSheet | null;
+  /** False for an image that won't be in the folder. All are, when left out. */
+  hasImage?: (rel: string) => boolean;
 }): Record<string, unknown> {
   const { design, feedback, round, now } = input;
   const person = { type: "Person", name: "User" };
@@ -64,7 +74,7 @@ export function annotationCollection(input: {
 
     const body: Record<string, unknown>[] = [];
     if (n.text.trim()) body.push({ type: "TextualBody", value: n.text, format: "text/plain", purpose: "commenting" });
-    for (const img of n.images) {
+    for (const img of n.images.filter(input.hasImage ?? (() => true))) {
       body.push({ type: "Image", id: `images/${basename(img)}`, format: IMAGE_TYPES[extname(img).toLowerCase()] ?? "application/octet-stream", purpose: "describing", "calque:areaShot": isAreaShot(img) });
     }
 
@@ -171,6 +181,9 @@ export function writeExport(designDir: string, design: string, outDir: string, o
     if (d) {
       snapshots.set(r, d);
       drawings.push(d);
+    } else if (round !== undefined) {
+      const rel = feedback.rounds.find((x) => x.n === r)?.sketchSnapshot;
+      throw new ExportError(`Round ${r}'s drawing is missing${rel ? ` (${rel})` : ""}. Export without --round to use the current drawing.`);
     } else warnings.push(`Round ${r}'s drawing is missing; its notes point at the current drawing.`);
   }
 
@@ -187,6 +200,7 @@ export function writeExport(designDir: string, design: string, outDir: string, o
       const d = snapshots.get(r);
       return d ? sheetOf(d) : null;
     },
+    hasImage: (rel) => feedbackFilePath(designDir, rel) !== null,
   });
 
   if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });

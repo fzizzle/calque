@@ -80,6 +80,18 @@ describe("annotationCollection", () => {
     expect(c["calque:round"]).toBe(2);
   });
 
+  it("says which units each target's selector uses", () => {
+    const sheet = (kind: ExportSheet["kind"]) => ({ now: { file: "sketch.x", kind, views: {} }, snapshot: (r: number) => ({ file: `r${r}.x`, kind, views: {} }) });
+    for (const t of items(make())[0].target) expect(t["calque:units"]).toBe("svg user units");
+    expect(items(make(sheet("image")))[2].target[0]["calque:units"]).toBe("px");
+    expect(items(make(sheet("pdf")))[2].target[0]["calque:units"]).toBe("pt, top-left origin");
+  });
+
+  it("leaves a missing image out of the body", () => {
+    const n1 = items(make({ hasImage: (rel) => rel !== "feedback/n1-1.png" }))[0];
+    expect(n1.body.map((b: Obj) => b.id ?? b.type)).toEqual(["TextualBody", "images/n1-area.png"]);
+  });
+
   it("selects on a PNG and a PDF", () => {
     const sheet = (kind: ExportSheet["kind"]) => ({ now: { file: "sketch.x", kind, views: {} }, snapshot: (r: number) => ({ file: `r${r}.x`, kind, views: {} }) });
     expect(items(make(sheet("image")))[2].target[0].selector).toEqual({
@@ -212,10 +224,21 @@ describe("writeExport", () => {
     });
   });
 
-  it("warns about a missing image", () => {
+  it("warns about a missing image and leaves it out of the annotations", () => {
     withDesign((d, out) => {
       rmSync(join(d, "feedback", "n1-1.png"));
       expect(writeExport(d, "a", out, opts).warnings).toContain("Image missing: feedback/n1-1.png");
+      const n1 = JSON.parse(readFileSync(join(out, "annotations.json"), "utf8")).first.items.find((i: any) => i.id === "urn:calque:a:n1");
+      expect(JSON.stringify(n1.body)).not.toContain("n1-1.png");
+      expect(JSON.stringify(n1.body)).toContain("images/n1-area.png");
+    });
+  });
+
+  it("says a round's drawing is missing when that round is asked for", () => {
+    withDesign((d, out) => {
+      rmSync(join(d, "feedback", "round-1.svg"));
+      expect(() => writeExport(d, "a", out, { ...opts, round: 1 })).toThrow(new ExportError("Round 1's drawing is missing (feedback/round-1.svg). Export without --round to use the current drawing."));
+      expect(existsSync(out)).toBe(false);
     });
   });
 
