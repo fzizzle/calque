@@ -71,7 +71,7 @@ The user asked for calque to be agent-agnostic. Today the page and the report la
 
 ### Running it
 
-`calque [--dir <folder>] mcp` starts the server on stdio. The folder is found as for every other command (`--dir`, else `CALQUE_DIR`, else `./styles`); a missing folder is reported on stderr and the command exits 2. The README gets a section on adding it to Claude Code (`claude mcp add calque -- npx calque mcp --dir designs`) and to Cursor, Codex and Windsurf. The builder checks each agent's current config syntax rather than guessing it.
+`calque [--dir <folder>] mcp` starts the server on stdio. The folder is found as for every other command (`--dir`, else `CALQUE_DIR`, else `./styles`); a missing folder is reported on stderr and the command exits 2. The README gets a section on adding it to Claude Code (`claude mcp add calque -- npx --no-install calque mcp --dir designs`, with calque installed in the project first) and to Cursor, Codex and Windsurf. The builder checks each agent's current config syntax rather than guessing it.
 
 ### Protocol
 

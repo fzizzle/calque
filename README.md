@@ -23,7 +23,7 @@ In another project, install it from GitHub and run it there:
 
 ```bash
 npm install --save-dev github:fzizzle/calque
-npx calque review --dir designs
+npx --no-install calque review --dir designs
 ```
 
 This serves the review page at http://localhost:4800; open it in a browser (`--port` or `PORT` changes it).
@@ -68,11 +68,15 @@ A note records where it is in the drawing's own units. An SVG drawn by [toile](h
 
 In this repo, run them as `npm run review`, `npm run report`, `npm run export` and `npm run feedback`, with arguments after `--`.
 
-There are two ways to hand the notes to an agent. An agent that runs `calque feedback wait` in the background is woken when you press Send. An agent that speaks MCP can use `calque mcp` instead (below). Either way, you don't have to tell it to check.
+There are two ways to hand the notes to an agent: the `calque feedback` commands, or `calque mcp` for an agent that speaks MCP (below). An agent that keeps `calque feedback wait` running in the background, or calls `wait_for_notes` again and again, is woken when you press Send. Any other agent needs telling: say "check feedback" after you send.
 
 ## Handing notes to someone without calque
 
-`calque export` writes one folder per design that has sent notes, to `out/calque/<design>-notes`. Use `--out <folder>` to choose where, and `--round <n>` to keep to one round. A folder that is already an earlier export is replaced; any other folder is left alone.
+`calque export` writes one folder per design that has sent notes, to `out/calque/<design>-notes`. Use `--round <n>` to keep to one round.
+
+`--out <folder>` chooses where. With a design named, it is the export folder itself. With none, it is the folder the `<design>-notes` folders go in. It can't be in the designs folder.
+
+A folder calque exported before is replaced. Any other folder that isn't empty is left alone.
 
 ```
 <design>-notes/
@@ -87,31 +91,49 @@ There are two ways to hand the notes to an agent. An agent that runs `calque fee
 
 Any agent that speaks MCP can work the notes. `calque mcp` serves four tools over stdio: `list_notes`, `wait_for_notes`, `reply` and `decline`. Notes come with their images, and replies show as from the agent.
 
-Claude Code:
+Install calque in the project first:
 
 ```bash
-claude mcp add calque -- npx calque mcp --dir designs
+npm install --save-dev github:fzizzle/calque
 ```
 
-Cursor, in `.cursor/mcp.json`:
+Then start it with `npx --no-install calque`. The `calque` package on npm is a different one, and without `--no-install` npx would fetch it.
+
+Claude Code, in the project:
+
+```bash
+claude mcp add calque -- npx --no-install calque mcp --dir designs
+```
+
+Cursor, in the project's `.cursor/mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "calque": { "command": "npx", "args": ["calque", "mcp", "--dir", "designs"] }
+    "calque": { "command": "npx", "args": ["--no-install", "calque", "mcp", "--dir", "designs"] }
   }
 }
 ```
+
+Codex and Windsurf keep one config for every project, so give the full path to the project's calque and to its designs.
 
 Codex, in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.calque]
-command = "npx"
-args = ["calque", "mcp", "--dir", "designs"]
+command = "/path/to/project/node_modules/.bin/calque"
+args = ["mcp", "--dir", "/path/to/project/designs"]
 ```
 
-Windsurf, in `~/.codeium/windsurf/mcp_config.json`, the same JSON as Cursor's.
+Windsurf, in `~/.codeium/windsurf/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "calque": { "command": "/path/to/project/node_modules/.bin/calque", "args": ["mcp", "--dir", "/path/to/project/designs"] }
+  }
+}
+```
 
 Paths are relative to where the agent starts the server, so use an absolute path for `--dir` if in doubt.
 
@@ -125,6 +147,10 @@ Paths are relative to where the agent starts the server, so use an absolute path
 | `src/server.ts` | the local server behind the page |
 | `src/page` | the review page (plain JS, no build step); `theme.css` holds the look the report shares, `fonts` the bundled Archivo (OFL) |
 | `src/report.ts` | the report |
+| `src/export.ts` | the export folder and its W3C annotations |
+| `src/agent.ts` | the agent's side of the notes: list, wait, answer; the CLI and the MCP server share it |
+| `src/mcp.ts` | the MCP server |
+| `src/version.ts` | calque's version, from `package.json` |
 | `src/cli` | the commands |
 
 ```bash

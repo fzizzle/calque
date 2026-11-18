@@ -307,7 +307,7 @@ function thumbEl(n) {
 
 /**
  * Render a note's area of the sheet to a PNG, with the area outlined and the clicked spot marked, so
- * The agent sees what the user pointed at. Annotations are left out.
+ * the agent sees what the user pointed at. Annotations are left out.
  * @param {Target} target @returns {Promise<Blob|null>}
  */
 async function shotPng(target) {
