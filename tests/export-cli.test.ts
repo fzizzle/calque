@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runExportCli } from "../src/cli/export";
-import { DRAWING, feedback } from "./export.test";
+import { DRAWING, feedback } from "./export-fixture";
 
 let root: string;
 let log: string[];

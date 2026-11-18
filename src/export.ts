@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, relative, resolve, isAbsolute } from "node:path";
 import { sheetSvg, withoutScripts, type Drawing, type DrawingKind } from "./drawing";
 import { isAreaShot, type FeedbackFile, type Note } from "./feedback";
 import { placedRect } from "./page/geometry.js";
@@ -131,6 +131,11 @@ export function writeExport(designDir: string, design: string, outDir: string, o
   const feedback = readFeedback(designDir);
   const notes = exportedNotes(feedback, round);
   if (!notes.length) throw new ExportError(`Nothing to export for ${design}: no sent notes${round === undefined ? "" : ` in round ${round}`}.`);
+  const inside = relative(resolve(outDir), resolve(designDir));
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) {
+    throw new ExportError(`${outDir} is or holds the design folder. Pick another --out.`);
+  }
+  if (existsSync(outDir) && !statSync(outDir).isDirectory()) throw new ExportError(`${outDir} is a file. Pick another --out.`);
   if (existsSync(outDir) && readdirSync(outDir).length && !existsSync(join(outDir, "annotations.json"))) {
     throw new ExportError(`${outDir} isn't empty and isn't an earlier export. Pick another --out.`);
   }
