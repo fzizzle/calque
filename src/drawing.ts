@@ -118,11 +118,42 @@ function pdfSheet(d: Drawing): string {
 const cache = new Map<string, { mtimeMs: number; size: number; svg: string }>();
 const CACHE_MAX = 24;
 
+/** Character references the browser would read in an attribute: numeric ones, XML's five, and HTML's `&colon;`, `&Tab;`, `&NewLine;`. */
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", colon: ":", tab: "\t", newline: "\n" };
+function decodeRefs(s: string): string {
+  return s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (m, hex: string, dec: string, name: string) => {
+    if (name) return NAMED[name.toLowerCase()] ?? m;
+    const cp = hex ? parseInt(hex, 16) : Number(dec);
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+  });
+}
+
+/** An attribute's value as the browser reads it, quotes off, references decoded, spaces and control characters gone. */
+const plainValue = (v: string): string => decodeRefs(/^["']/.test(v) ? v.slice(1, -1) : v).replace(/[\s\x00-\x1f]/g, "");
+
+/** An optional namespace prefix, as in `svg:script` or `xlink:href`. */
+const NS = String.raw`(?:[\w.-]+:)?`;
+const DANGER = "script|foreignObject|iframe|embed|object";
+const VALUE = String.raw`("[^"]*"|'[^']*'|[^\s"'>]+?(?=\/?>|\s|$))`;
+const PAIRED = new RegExp(String.raw`<${NS}(${DANGER})\b[\s\S]*?<\/${NS}\1\s*>`, "gi");
+const SELF_CLOSED = new RegExp(String.raw`<${NS}(?:${DANGER})\b[^>]*\/>`, "gi");
+const LEFT_OVER = new RegExp(String.raw`<\/?${NS}(?:${DANGER})\b`, "gi");
+const META = new RegExp(String.raw`<${NS}meta\b[^>]*>`, "gi");
+const HANDLER = new RegExp(String.raw`\s+on[a-z]+\s*=\s*${VALUE}`, "gi");
+const LINK = new RegExp(String.raw`(\s)${NS}href\s*=\s*${VALUE}`, "gi");
+// Only the start tag, so a link-setting animation nested in a harmless one is still found.
+const ANIMATION = new RegExp(String.raw`<(${NS}(?:set|animate\w*))\b((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>`, "gi");
+// A DOCTYPE, quoted parts and an internal subset included, so a `>` or `]>` in an entity can't end it early.
+const DOCTYPE = /<!DOCTYPE\b(?:"[^"]*"|'[^']*'|\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|[^>"'[])*>/gi;
+const ENTITY = /<!ENTITY\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+
 /**
- * Drop the obvious ways a drawing could run code or go elsewhere: scripts, `foreignObject`, `on…`
- * handlers, `javascript:` links and `<meta>` tags (a meta refresh in the report would leave it). This
- * is a second line only, since a drawing may come from someone else and a text filter can be got
- * round: the guard is the Content Security Policy on the page, the report and every file served.
+ * Drop the obvious ways a drawing could run code or go elsewhere: scripts, `foreignObject`, frames and
+ * embeds, `on…` handlers, `javascript:` links (however the value is spelled), animations that set a link,
+ * `<meta>` tags (a meta refresh in the report would leave it), any DOCTYPE and its entities (an entity
+ * could spell a script out), and XML stylesheets. This is a second line only, since a drawing may come
+ * from someone else and a text filter can be got round: the guard is the Content Security Policy on the
+ * page, the report and every file served.
  */
 export function withoutScripts(svg: string): string {
   let out = svg;
@@ -130,13 +161,22 @@ export function withoutScripts(svg: string): string {
   for (let before = ""; before !== out; ) {
     before = out;
     out = out
-      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
-      .replace(/<script\b[^>]*\/>/gi, "")
-      .replace(/<foreignObject\b[\s\S]*?<\/foreignObject\s*>/gi, "")
-      .replace(/<foreignObject\b[^>]*\/>/gi, "")
-      .replace(/<meta\b[^>]*>/gi, "")
-      .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, "")
-      .replace(/\b(href|xlink:href)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, "");
+      .replace(DOCTYPE, "")
+      .replace(ENTITY, "")
+      .replace(/<!(?:DOCTYPE|ENTITY)\b/gi, "")
+      .replace(/<\?xml-stylesheet\b[\s\S]*?(?:\?>|$)/gi, "")
+      .replace(PAIRED, "")
+      .replace(SELF_CLOSED, "")
+      .replace(LEFT_OVER, "")
+      .replace(META, "")
+      .replace(HANDLER, "")
+      .replace(LINK, (m, lead: string, v: string) => (/^javascript:/i.test(plainValue(v)) ? lead : m))
+      .replace(ANIMATION, (m, tag: string, attrs: string, selfClosed: string) => {
+        const name = /\battributeName\s*=\s*("[^"]*"|'[^']*')/i.exec(attrs);
+        if (!name || !new RegExp(`^${NS}href$`, "i").test(plainValue(name[1]))) return m;
+        // Gone, or bare when it has an end tag: an animation with no attributes does nothing.
+        return selfClosed ? "" : `<${tag}>`;
+      });
   }
   return out;
 }

@@ -89,6 +89,44 @@ describe("any drawing", () => {
     expect(sheetSvg(findDrawing(join(root, "plain"))!)).not.toContain("script");
   });
 
+  it("drops a DOCTYPE and its entities, so an entity can't bring a script back", () => {
+    const svg = withoutScripts(
+      '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x "&#60;script&#62;alert(1)&#60;/script&#62;"><!ENTITY y "]>">]><svg xmlns="http://www.w3.org/2000/svg">&x;<rect/></svg>',
+    );
+    expect(svg).not.toMatch(/<!DOCTYPE|<!ENTITY/i);
+    expect(svg).toContain('<svg xmlns="http://www.w3.org/2000/svg">&x;<rect/></svg>');
+    expect(withoutScripts('<!doctype svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>')).toBe("<svg/>");
+    expect(withoutScripts('<!DOCTYPE svg [<!ENTITY x "a"><svg/>')).not.toMatch(/<!DOCTYPE|<!ENTITY/i);
+    expect(withoutScripts('<?xml-stylesheet type="text/xsl" href="x.xsl"?><svg/>')).toBe("<svg/>");
+  });
+
+  it("drops a javascript: link written with character references or spaces", () => {
+    for (const href of ["&#106;avascript:x()", "&#x6A;avascript:x()", "&#106avascript:x()", "java&#x09;script:x()", " \tJaVaScRiPt&colon;x()", "javascript&#58;x()"]) {
+      expect(withoutScripts(`<svg><a href="${href}"><rect/></a></svg>`)).toBe("<svg><a ><rect/></a></svg>");
+      expect(withoutScripts(`<svg><a xlink:href='${href}'><rect/></a></svg>`)).toBe("<svg><a ><rect/></a></svg>");
+    }
+    expect(withoutScripts('<svg><a x:href="javascript:x()" href=javascript:y()><rect/></a></svg>')).toBe("<svg><a  ><rect/></a></svg>");
+    expect(withoutScripts('<svg><a href="#javascript"><rect/></a></svg>')).toBe('<svg><a href="#javascript"><rect/></a></svg>');
+  });
+
+  it("drops an animation that sets a link", () => {
+    const set = withoutScripts('<svg><a><set attributeName="href" to="javascript:x()"/><rect/></a></svg>');
+    expect(set).toBe("<svg><a><rect/></a></svg>");
+    const animate = withoutScripts(
+      '<svg><a><animate attributeName="xlink:href" values="javascript:x()" dur="1s"></animate><animateTransform attributeName = \'&#104;ref\' to="javascript:x()"/><rect/></a></svg>',
+    );
+    expect(animate).toBe("<svg><a><animate></animate><rect/></a></svg>");
+    const nested = withoutScripts('<svg><a id="l"><rect/></a><animate attributeName="opacity"><set href="#l" attributeName="href" to="javascript:x()"/></animate></svg>');
+    expect(nested).toBe('<svg><a id="l"><rect/></a><animate attributeName="opacity"></animate></svg>');
+    const kept = '<svg><rect><animate attributeName="opacity" from="0" to="1" dur="1s"/></rect></svg>';
+    expect(withoutScripts(kept)).toBe(kept);
+  });
+
+  it("drops a script with a namespace prefix or no end tag", () => {
+    expect(withoutScripts('<svg><svg:script>alert(1)</svg:script><h:script xmlns:h="http://www.w3.org/1999/xhtml">alert(2)</h:script><rect/></svg>')).toBe("<svg><rect/></svg>");
+    expect(withoutScripts("<svg><rect/><script>alert(1)//")).not.toMatch(/<script/i);
+  });
+
   it("a round of an image keeps the image, and shows it as it was sent", async () => {
     await fetch(`${base}/api/designs/photo/notes`, json("POST", { target: onSheet, text: "logo too small" }));
     const round = (await (await fetch(`${base}/api/designs/photo/send`, json("POST"))).json()) as { sketchSnapshot: string };
